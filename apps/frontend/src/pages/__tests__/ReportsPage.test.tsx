@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ReportsPage } from "@/pages/ReportsPage";
 import * as architectureApi from "@/api/architecture";
@@ -244,9 +244,13 @@ describe("ReportsPage - Architecture Intelligence Report UX", () => {
     });
 
     const downloadBtn = screen.getByRole("button", { name: "Download Markdown (.md)" });
-    fireEvent.click(downloadBtn);
+    await act(async () => {
+      fireEvent.click(downloadBtn);
+    });
 
-    expect(downloadSpy).toHaveBeenCalledWith(1, 10, "billing-service");
+    await waitFor(() => {
+      expect(downloadSpy).toHaveBeenCalledWith(1, 10, "billing-service");
+    });
   });
 
   it("gracefully renders when backend report has undefined adrs and dependency_hotspots (Bug 5 regression)", async () => {

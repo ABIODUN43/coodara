@@ -20,7 +20,7 @@ export function WorkspaceSettingsPage() {
             </span>
           </div>
           <p className="mt-1 text-xs sm:text-sm text-[var(--cd-ink-soft)] max-w-2xl">
-            Manage engineering teams, workspace members, role-based access control, and workspace-level notification policies.
+            Review active workspace identity and account context. Multi-tenant team directory and role-based access control will be enabled in a future release.
           </p>
         </div>
       </div>
@@ -46,30 +46,30 @@ export function WorkspaceSettingsPage() {
           </div>
         </div>
 
-        {/* Member Directory */}
+        {/* Active Account Context */}
         <div className="rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[var(--cd-ink)]">Workspace Members</h2>
-            <span className="text-xs text-[var(--cd-ink-faint)]">1 active member</span>
+            <h2 className="text-sm font-semibold text-[var(--cd-ink)]">Active Account</h2>
+            <span className="text-xs text-[var(--cd-ink-faint)]">Authenticated Session</span>
           </div>
 
           <div className="divide-y divide-[var(--cd-border-soft)]">
             <div className="py-3 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="h-8 w-8 rounded-full bg-[var(--cd-accent)] text-white flex items-center justify-center font-bold text-xs">
-                  {user?.email?.charAt(0).toUpperCase() || "A"}
+                  {user?.email?.charAt(0).toUpperCase() || user?.username?.charAt(0).toUpperCase() || "U"}
                 </div>
                 <div>
                   <div className="text-xs font-semibold text-[var(--cd-ink)]">
-                    {user?.username || user?.email || "Lead Architect"}
+                    {user?.username || user?.email || "Account Owner"}
                   </div>
                   <div className="text-[11px] font-mono text-[var(--cd-ink-soft)]">
-                    {user?.email || "architect@coodara.ai"}
+                    {user?.email || "No email available"}
                   </div>
                 </div>
               </div>
               <span className="text-xs font-mono font-medium text-[var(--cd-ink-soft)] bg-[var(--cd-sunken)] px-2 py-1 rounded">
-                Admin / Architect
+                Active User
               </span>
             </div>
           </div>

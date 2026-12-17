@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { useProject } from "@/context/ProjectContext";
 import { useDashboardActionContext } from "@/context/DashboardActionContext";
@@ -14,13 +14,19 @@ import { ArchitectureHealthCard } from "@/components/dashboard/ArchitectureHealt
 import { ArchitecturalHotspotsCard } from "@/components/dashboard/ArchitecturalHotspotsCard";
 import { AnalysisStatusSurface } from "@/components/dashboard/AnalysisStatusSurface";
 import { EmptyOverviewState } from "@/components/dashboard/EmptyOverviewState";
+import { EmptyOrganizationState } from "@/components/dashboard/EmptyOrganizationState";
 import {
   MetricEvidenceModal,
   type MetricEvidenceData,
   type MetricType,
 } from "@/components/architecture/MetricEvidenceModal";
-import { ArchitectureIntelligenceModal } from "@/components/architecture/ArchitectureIntelligenceModal";
 import type { OverviewRepositoryItem } from "@/types/overview";
+
+const ArchitectureIntelligenceModal = lazy(() =>
+  import("@/components/architecture/ArchitectureIntelligenceModal").then((m) => ({
+    default: m.ArchitectureIntelligenceModal,
+  }))
+);
 
 export function DashboardHome() {
   const { activeProject, loading: orgsLoading } = useProject();
@@ -31,6 +37,10 @@ export function DashboardHome() {
   const [selectedMetric, setSelectedMetric] = useState<MetricEvidenceData | null>(null);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState<boolean>(false);
   const [selectedRepoId, setSelectedRepoId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedRepoId(null);
+  }, [activeProject?.id]);
 
   // Normalize repositories list from rawOverview or fallback
   const overviewRepos: OverviewRepositoryItem[] = useMemo(() => {
@@ -86,11 +96,9 @@ export function DashboardHome() {
   if (!activeProject) {
     return (
       <PageContainer variant="wide">
-        <div className="rounded-[12px] border border-[var(--cd-border)] bg-[var(--cd-surface)] p-8 text-center">
-          <p className="text-[13px] text-[var(--cd-ink-soft)]">
-            No organization selected. Create or select an organization to get started.
-          </p>
-        </div>
+        <EmptyOrganizationState
+          message="No organization selected. Create or select an organization to get started."
+        />
       </PageContainer>
     );
   }
@@ -231,18 +239,22 @@ export function DashboardHome() {
       />
 
       {/* Why Architecture Intelligence Modal */}
-      <ArchitectureIntelligenceModal
-        isOpen={isCategoryModalOpen}
-        onClose={() => setIsCategoryModalOpen(false)}
-        onNavigateToStudio={() => {
-          setIsCategoryModalOpen(false);
-          if (activeProject && activeRepo) {
-            navigate(
-              `/dashboard/organizations/${activeProject.id}/repositories/${activeRepo.id}/architecture`,
-            );
-          }
-        }}
-      />
+      {isCategoryModalOpen && (
+        <Suspense fallback={null}>
+          <ArchitectureIntelligenceModal
+            isOpen={isCategoryModalOpen}
+            onClose={() => setIsCategoryModalOpen(false)}
+            onNavigateToStudio={() => {
+              setIsCategoryModalOpen(false);
+              if (activeProject && activeRepo) {
+                navigate(
+                  `/architecture?repoId=${activeRepo.id}&tab=studio`,
+                );
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </PageContainer>
   );
 }

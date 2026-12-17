@@ -23,8 +23,6 @@ export function ProjectSettingsPage() {
   // Form states
   const [blockOnCircular, setBlockOnCircular] = useState(true);
   const [autoScanOnPush, setAutoScanOnPush] = useState(true);
-  const [pricingProvider, setPricingProvider] = useState("aws");
-  const [defaultRegion, setDefaultRegion] = useState("us-east-1");
 
   useEffect(() => {
     if (!activeProject?.id) return;
@@ -139,40 +137,28 @@ export function ProjectSettingsPage() {
 
         {/* Economics Default Source */}
         <div className="rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-5 space-y-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--cd-ink)]">
-            <DollarSign className="h-4 w-4 text-emerald-500" />
-            <span>Default Cloud Pricing Catalog (Architectural Economics)</span>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--cd-ink)]">
+              <DollarSign className="h-4 w-4 text-emerald-500" />
+              <span>Default Cloud Pricing Catalog (Architectural Economics)</span>
+            </div>
+            <span className="rounded-full bg-[var(--cd-sunken)] px-2 py-0.5 text-[10px] font-mono font-semibold text-[var(--cd-ink-faint)] border border-[var(--cd-border-soft)]">
+              BUILT-IN PRESET
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-medium text-[var(--cd-ink)] mb-1">
-                Default Provider Rate Card
-              </label>
-              <select
-                value={pricingProvider}
-                onChange={(e) => setPricingProvider(e.target.value)}
-                className="w-full rounded-lg border border-[var(--cd-border)] bg-[var(--cd-bg)] px-3 py-2 text-xs text-[var(--cd-ink)] focus:outline-none focus:border-[var(--cd-accent)]"
-              >
-                <option value="aws">Amazon Web Services (v2026.09)</option>
-                <option value="gcp">Google Cloud Platform (v2026.09)</option>
-                <option value="azure">Microsoft Azure (v2026.08)</option>
-              </select>
-            </div>
+          <p className="text-xs text-[var(--cd-ink-soft)] leading-relaxed">
+            Architectural Economics Intelligence currently utilizes built-in reference rate cards. Organization-wide catalog customization is planned for a future release; active economic models select pricing snapshots directly within each Architecture Lab experiment.
+          </p>
 
-            <div>
-              <label className="block font-medium text-[var(--cd-ink)] mb-1">
-                Default Reference Region
-              </label>
-              <select
-                value={defaultRegion}
-                onChange={(e) => setDefaultRegion(e.target.value)}
-                className="w-full rounded-lg border border-[var(--cd-border)] bg-[var(--cd-bg)] px-3 py-2 text-xs text-[var(--cd-ink)] focus:outline-none focus:border-[var(--cd-accent)]"
-              >
-                <option value="us-east-1">us-east-1 (N. Virginia)</option>
-                <option value="us-west-2">us-west-2 (Oregon)</option>
-                <option value="eu-west-1">eu-west-1 (Ireland)</option>
-              </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div className="rounded-lg border border-[var(--cd-border-soft)] bg-[var(--cd-bg)] p-3">
+              <span className="text-[11px] text-[var(--cd-ink-faint)] block mb-1">Active Reference Provider</span>
+              <span className="font-semibold text-[var(--cd-ink)]">Amazon Web Services</span>
+            </div>
+            <div className="rounded-lg border border-[var(--cd-border-soft)] bg-[var(--cd-bg)] p-3">
+              <span className="text-[11px] text-[var(--cd-ink-faint)] block mb-1">Active Reference Region</span>
+              <span className="font-semibold text-[var(--cd-ink)]">us-east-1 (N. Virginia)</span>
             </div>
           </div>
         </div>

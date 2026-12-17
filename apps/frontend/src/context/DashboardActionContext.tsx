@@ -25,6 +25,10 @@ interface DashboardActionContextValue {
   openRepositoryImport: () => void;
   closeRepositoryImport: () => void;
 
+  isCreateOrganizationOpen: boolean;
+  openCreateOrganization: () => void;
+  closeCreateOrganization: () => void;
+
   repositoryImportVersion: number;
   notifyRepositoryImported: () => void;
 }
@@ -45,6 +49,9 @@ export function DashboardActionProvider({
   const [isRepositoryImportOpen, setIsRepositoryImportOpen] =
     useState(false);
 
+  const [isCreateOrganizationOpen, setIsCreateOrganizationOpen] =
+    useState(false);
+
   const [repositoryImportVersion, setRepositoryImportVersion] =
     useState(0);
 
@@ -54,6 +61,14 @@ export function DashboardActionProvider({
 
   function closeRepositoryImport() {
     setIsRepositoryImportOpen(false);
+  }
+
+  function openCreateOrganization() {
+    setIsCreateOrganizationOpen(true);
+  }
+
+  function closeCreateOrganization() {
+    setIsCreateOrganizationOpen(false);
   }
 
   function notifyRepositoryImported() {
@@ -69,6 +84,10 @@ export function DashboardActionProvider({
         isRepositoryImportOpen,
         openRepositoryImport,
         closeRepositoryImport,
+
+        isCreateOrganizationOpen,
+        openCreateOrganization,
+        closeCreateOrganization,
 
         repositoryImportVersion,
         notifyRepositoryImported,
@@ -89,6 +108,10 @@ export function useDashboardActionContext() {
   }
 
   return context;
+}
+
+export function useOptionalDashboardActionContext(): DashboardActionContextValue | undefined {
+  return useContext(DashboardActionContext);
 }
 
 /**

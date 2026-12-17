@@ -43,7 +43,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { organizations, activeProject, setActiveProject } = useProject();
-  const { openRepositoryImport } = useDashboardActionContext();
+  const { openRepositoryImport, openCreateOrganization } = useDashboardActionContext();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -66,6 +66,17 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const items: CommandItem[] = useMemo(() => {
     const list: CommandItem[] = [
       // Actions
+      {
+        id: "action-create-organization",
+        category: "Actions",
+        label: "Create Organization",
+        description: "Create a new organization workspace",
+        icon: Building2,
+        action: () => {
+          onClose();
+          openCreateOrganization();
+        },
+      },
       {
         id: "action-import-repo",
         category: "Actions",
@@ -110,23 +121,19 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         description: "View connected repositories and analyses",
         icon: GitBranch,
         action: () => {
-          if (activeProject) {
-            navigate(`/dashboard/organizations/${activeProject.id}/repositories`);
-          } else {
-            navigate("/dashboard/organizations");
-          }
+          navigate("/repositories");
           onClose();
         },
       },
       {
         id: "nav-organizations",
         category: "Workspace",
-        label: "Organizations",
-        description: "Manage teams, projects, and memberships",
+        label: "Create Organization",
+        description: "Create a new organization workspace",
         icon: Building2,
         action: () => {
-          navigate("/dashboard/organizations");
           onClose();
+          openCreateOrganization();
         },
       },
 
@@ -263,7 +270,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     }
 
     return list;
-  }, [activeProject, organizations, navigate, onClose, openRepositoryImport, setActiveProject, setTheme, theme]);
+  }, [activeProject, organizations, navigate, onClose, openCreateOrganization, openRepositoryImport, setActiveProject, setTheme, theme]);
 
   const filteredItems = useMemo(() => {
     if (!query.trim()) return items;

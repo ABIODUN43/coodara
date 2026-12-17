@@ -11,6 +11,6 @@ export interface Organization {
 
 export interface CreateOrganizationRequest {
   name: string;
-  slug: string;
+  slug?: string | null;
   description?: string | null;
 }

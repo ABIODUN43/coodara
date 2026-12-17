@@ -9,12 +9,16 @@ import {
 } from "lucide-react";
 
 import { useProject } from "@/context/ProjectContext";
+import { useOptionalDashboardActionContext } from "@/context/DashboardActionContext";
+import { EmptyOrganizationState } from "@/components/dashboard/EmptyOrganizationState";
 import { listRepositories } from "@/api/repositories";
 
 import type { Repository } from "@/types/repository";
 
 export function RepositoriesPage() {
-  const { activeProject } = useProject();
+  const { activeProject, organizations, loading: orgsLoading } = useProject();
+  const actionContext = useOptionalDashboardActionContext();
+  const repositoryImportVersion = actionContext?.repositoryImportVersion ?? 0;
   const { orgId } = useParams<{ orgId: string }>();
 
   /*
@@ -23,9 +27,9 @@ export function RepositoriesPage() {
    *
    * /dashboard/organizations/:orgId/repositories
    *
-   * The active project remains as a fallback for the legacy:
+   * The active project remains as a fallback for the canonical:
    *
-   * /dashboard/repositories
+   * /repositories
    */
   const parsedOrganizationId = orgId
     ? Number(orgId)
@@ -38,10 +42,13 @@ export function RepositoriesPage() {
       ? parsedOrganizationId
       : activeProject?.id;
 
-  const organizationName =
+  const matchedOrganization =
     activeProject?.id === organizationId
-      ? activeProject?.name ?? "Organization"
-      : "Organization";
+      ? activeProject
+      : organizations?.find((org) => org.id === organizationId);
+
+  const organizationName =
+    matchedOrganization?.name ?? "Organization";
 
   const [repos, setRepos] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
@@ -79,9 +86,9 @@ export function RepositoriesPage() {
   useEffect(() => {
     void loadRepos();
 
-    // loadRepos intentionally uses the current organization ID.
+    // loadRepos intentionally uses the current organization ID and import version.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId]);
+  }, [organizationId, repositoryImportVersion]);
 
   const filteredRepositories = repos.filter(
     (repository) => {
@@ -106,18 +113,27 @@ export function RepositoriesPage() {
     },
   );
 
+  if (!organizationId && orgsLoading) {
+    return (
+      <div className="px-4 pb-10 pt-4 sm:px-6">
+        <div className="rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-8 text-center text-[13px] text-[var(--cd-ink-soft)]">
+          Loading organizations...
+        </div>
+      </div>
+    );
+  }
+
   /*
    * No organization is available.
    *
    * This protects the page if someone visits the repository
-   * route without a valid organization context.
+   * route without a valid organization context and lets them
+   * create or select one immediately.
    */
   if (!organizationId) {
     return (
       <div className="px-4 pb-10 pt-4 sm:px-6">
-        <div className="rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-8 text-center text-[13px] text-[var(--cd-ink-soft)]">
-          Select or create an organization first.
-        </div>
+        <EmptyOrganizationState message="Select or create an organization first." />
       </div>
     );
   }

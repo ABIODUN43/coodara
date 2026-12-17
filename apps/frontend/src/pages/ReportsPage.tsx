@@ -58,10 +58,10 @@ export function ReportsPage() {
   const [downloading, setDownloading] = useState<boolean>(false);
 
   // Safe guarded data fallbacks
-  const allIssues = data.allIssues ?? [];
-  const repos = data.repos ?? [];
-  const repoData = data.repoData ?? [];
-  const technologies = data.technologies ?? [];
+  const allIssues = useMemo(() => data.allIssues ?? [], [data.allIssues]);
+  const repos = useMemo(() => data.repos ?? [], [data.repos]);
+  const repoData = useMemo(() => data.repoData ?? [], [data.repoData]);
+  const technologies = useMemo(() => data.technologies ?? [], [data.technologies]);
 
   // Canonical report normalization to guarantee all arrays and nested objects are defined
   const report = useMemo(() => {

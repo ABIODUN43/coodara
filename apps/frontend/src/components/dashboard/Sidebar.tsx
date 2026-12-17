@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Logo } from "@/components/common/Logo";
 import { Avatar } from "@heroui/react";
@@ -19,9 +19,12 @@ import {
   Check,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   X,
 } from "lucide-react";
+import { CreateOrganizationModal } from "@/components/dashboard/CreateOrganizationModal";
 import { useAuthContext } from "@/context/AuthContext";
+import { useOptionalDashboardActionContext } from "@/context/DashboardActionContext";
 import { useProject } from "@/context/ProjectContext";
 import { useDashboardOverview } from "@/hooks/useDashboardOverview";
 
@@ -55,6 +58,7 @@ export function Sidebar({
   const location = useLocation();
   const { user } = useAuthContext();
   const { organizations, activeProject, setActiveProject, loading: orgsLoading } = useProject();
+  const actionContext = useOptionalDashboardActionContext();
   const dashboardData = useDashboardOverview();
 
   const [internalCollapsed, setInternalCollapsed] = useState(() => {
@@ -76,11 +80,49 @@ export function Sidebar({
   }
 
   const [isProjectMenuOpen, setIsProjectMenuOpen] = useState(false);
+  const [fallbackCreateOrgOpen, setFallbackCreateOrgOpen] = useState(false);
+  const orgMenuRef = useRef<HTMLDivElement>(null);
 
   // Close menus when route changes
   useEffect(() => {
     setIsProjectMenuOpen(false);
   }, [location.pathname]);
+
+  // Close organization dropdown on outside click or Escape
+  useEffect(() => {
+    if (!isProjectMenuOpen) {
+      return;
+    }
+
+    function handleMouseDown(event: MouseEvent) {
+      if (orgMenuRef.current && !orgMenuRef.current.contains(event.target as Node)) {
+        setIsProjectMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsProjectMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isProjectMenuOpen]);
+
+  function handleOpenCreateOrganization() {
+    setIsProjectMenuOpen(false);
+    onClose();
+    if (actionContext) {
+      actionContext.openCreateOrganization();
+    } else {
+      setFallbackCreateOrgOpen(true);
+    }
+  }
 
   const displayName = user?.username || "Developer";
   const initials = displayName.slice(0, 2).toUpperCase();
@@ -90,8 +132,6 @@ export function Sidebar({
   const repoCount = dashboardData.totalRepos;
   const riskCount = dashboardData.criticalFindingsCount + dashboardData.warningFindingsCount;
   const analyzedCount = dashboardData.analyzedReposCount;
-  const maxQuota = 500;
-  const quotaPct = Math.min(100, Math.max(3, (analyzedCount / maxQuota) * 100));
 
   const sections: NavSection[] = [
     {
@@ -178,12 +218,6 @@ export function Sidebar({
   function isItemActive(item: NavItem): boolean {
     if (item.matchExact) {
       return location.pathname === item.href;
-    }
-    if (item.label === "Repositories") {
-      return location.pathname.includes("/repositories");
-    }
-    if (item.label === "Architecture") {
-      return location.pathname.includes("/architecture");
     }
     if (item.label === "Repositories") {
       return location.pathname.includes("/repositories");
@@ -280,7 +314,7 @@ export function Sidebar({
         </div>
 
         {/* Workspace / Organization Switcher */}
-        <div className="relative mx-2 my-2">
+        <div ref={orgMenuRef} className="relative mx-2 my-2">
           {isCollapsed ? (
             <div className="group relative flex justify-center py-1">
               <button
@@ -303,6 +337,8 @@ export function Sidebar({
                 onClick={() => setIsProjectMenuOpen((v) => !v)}
                 className="flex w-full cursor-pointer items-center justify-between rounded-[7px] border border-[var(--cd-border)] bg-[var(--cd-surface)] px-2.5 py-1.5 text-left shadow-2xs hover:bg-[var(--cd-sunken)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-accent)]"
                 aria-expanded={isProjectMenuOpen}
+                aria-haspopup="listbox"
+                aria-label="Select organization"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-[4px] bg-[var(--cd-sunken)] border border-[var(--cd-border)] text-[11px] font-bold text-[var(--cd-ink)]">
@@ -321,7 +357,11 @@ export function Sidebar({
 
               {/* Workspace dropdown menu */}
               {isProjectMenuOpen && (
-                <div className="absolute left-0 top-full z-40 mt-1 w-full rounded-[8px] border border-[var(--cd-border)] bg-[var(--cd-surface)] p-1 shadow-lg animate-in fade-in-0 duration-100">
+                <div
+                  role="listbox"
+                  aria-label="Organizations"
+                  className="absolute left-0 top-full z-40 mt-1 w-full rounded-[8px] border border-[var(--cd-border)] bg-[var(--cd-surface)] p-1 shadow-lg animate-in fade-in-0 duration-100"
+                >
                   <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--cd-ink-faint)]">
                     Organizations
                   </div>
@@ -329,38 +369,46 @@ export function Sidebar({
                     <div className="px-2 py-1.5 text-xs text-[var(--cd-ink-faint)]">
                       Loading...
                     </div>
+                  ) : organizations.length === 0 ? (
+                    <div className="px-2 py-1.5 text-xs text-[var(--cd-ink-faint)]">
+                      No organizations yet.
+                    </div>
                   ) : (
-                    organizations.map((org) => {
-                      const isSelected = org.id === activeProject?.id;
-                      return (
-                        <button
-                          key={org.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveProject(org);
-                            setIsProjectMenuOpen(false);
-                          }}
-                          className={`flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-xs transition-colors ${
-                            isSelected
-                              ? "bg-[var(--cd-accent-soft)] font-medium text-[var(--cd-accent)]"
-                              : "text-[var(--cd-ink)] hover:bg-[var(--cd-sunken)]"
-                          }`}
-                        >
-                          <span className="truncate">{org.name}</span>
-                          {isSelected && <Check className="h-3.5 w-3.5 text-[var(--cd-accent)]" />}
-                        </button>
-                      );
-                    })
+                    <div className="max-h-48 overflow-y-auto space-y-0.5">
+                      {organizations.map((org) => {
+                        const isSelected = String(org.id) === String(activeProject?.id);
+                        return (
+                          <button
+                            key={org.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setActiveProject(org);
+                              setIsProjectMenuOpen(false);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2 py-1.5 text-left text-xs transition-colors ${
+                              isSelected
+                                ? "bg-[var(--cd-accent-soft)] font-medium text-[var(--cd-accent)]"
+                                : "text-[var(--cd-ink)] hover:bg-[var(--cd-sunken)]"
+                            }`}
+                          >
+                            <span className="truncate">{org.name}</span>
+                            {isSelected && <Check className="h-3.5 w-3.5 flex-shrink-0 text-[var(--cd-accent)]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                   <div className="mt-1 border-t border-[var(--cd-border-soft)] pt-1">
-                    <Link
-                      to="/dashboard/organizations"
-                      onClick={() => setIsProjectMenuOpen(false)}
-                      className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-xs text-[var(--cd-ink-soft)] hover:bg-[var(--cd-sunken)] hover:text-[var(--cd-ink)]"
+                    <button
+                      type="button"
+                      onClick={handleOpenCreateOrganization}
+                      className="flex w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-xs font-medium text-[var(--cd-accent)] hover:bg-[var(--cd-accent-soft)] transition-colors"
                     >
-                      <Building2 className="h-3 w-3" />
-                      <span>Manage organizations</span>
-                    </Link>
+                      <Plus className="h-3.5 w-3.5 flex-shrink-0" />
+                      <span>Create Organization</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -443,21 +491,13 @@ export function Sidebar({
 
         {/* Footer: Analysis Usage & User Account */}
         <div className="mt-auto border-t border-[var(--cd-border-soft)] p-2">
-          {/* Analysis Quota (Hidden when collapsed) */}
-          {!isCollapsed && (
-            <div className="mb-3 rounded-[8px] bg-[var(--cd-sunken)] p-2.5">
-              <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--cd-ink-soft)]">
-                <span className="font-medium">Analysis Quota</span>
-                <span className="font-mono text-[10.5px] text-[var(--cd-ink-faint)]">
-                  {analyzedCount}/{maxQuota}
-                </span>
-              </div>
-              <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--cd-border)]">
-                <div
-                  className="h-full rounded-full bg-[var(--cd-accent)] transition-all duration-300"
-                  style={{ width: `${quotaPct}%` }}
-                />
-              </div>
+          {/* Analysis Count (Hidden when collapsed) */}
+          {!isCollapsed && analyzedCount > 0 && (
+            <div className="mb-2.5 rounded-[8px] bg-[var(--cd-sunken)] px-2.5 py-1.5 flex items-center justify-between text-[11px] text-[var(--cd-ink-soft)]">
+              <span className="font-medium">Analyzed Repositories</span>
+              <span className="font-mono text-[10.5px] font-semibold text-[var(--cd-ink)]">
+                {analyzedCount}
+              </span>
             </div>
           )}
 
@@ -485,6 +525,13 @@ export function Sidebar({
           </div>
         </div>
       </aside>
+
+      {!actionContext && (
+        <CreateOrganizationModal
+          isOpen={fallbackCreateOrgOpen}
+          onClose={() => setFallbackCreateOrgOpen(false)}
+        />
+      )}
     </>
   );
 }

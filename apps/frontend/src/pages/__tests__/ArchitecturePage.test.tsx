@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ArchitecturePage } from "@/pages/ArchitecturePage";
 import * as architectureApi from "@/api/architecture";
@@ -74,11 +74,11 @@ describe("ArchitecturePage (Bug 1 & Bug 2 Regression)", () => {
     // Should NOT render null or blank; should render Coodara banner and architecture map
     await waitFor(() => {
       expect(screen.getByText("Coodara.")).toBeDefined();
+      expect(screen.getByTestId("architecture-graph")).toBeDefined();
     });
 
     expect(screen.getByText("Architecture System Map")).toBeDefined();
     expect(screen.getByText("Code Studio & Impact Simulator")).toBeDefined();
-    expect(screen.getByTestId("architecture-graph")).toBeDefined();
   });
 
   it("renders repository dropdown and allows switching repositories", async () => {
@@ -92,14 +92,20 @@ describe("ArchitecturePage (Bug 1 & Bug 2 Regression)", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Coodara.")).toBeDefined();
+      expect(screen.getByTestId("architecture-graph")).toBeDefined();
     });
 
     const select = screen.getByRole("combobox");
     expect(select).toBeDefined();
 
     // Switch repo
-    fireEvent.change(select, { target: { value: "20" } });
-    expect(architectureApi.getArchitecture).toHaveBeenCalledWith("1", "20");
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "20" } });
+    });
+
+    await waitFor(() => {
+      expect(architectureApi.getArchitecture).toHaveBeenCalledWith("1", "20");
+    });
   });
 
   it("switches to Code Studio & Impact Simulator tab (Bug 2)", async () => {
@@ -113,8 +119,7 @@ describe("ArchitecturePage (Bug 1 & Bug 2 Regression)", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Coodara.")).toBeDefined();
+      expect(screen.getByText(/Edit modules & simulate blast radius before committing/)).toBeDefined();
     });
-
-    expect(screen.getByText(/Edit modules & simulate blast radius before committing/)).toBeDefined();
   });
 });

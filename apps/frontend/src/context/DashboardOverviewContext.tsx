@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useProject } from "@/context/ProjectContext";
 import { getOrganizationOverview } from "@/api/overview";
 import type { OrganizationOverviewResponse } from "@/types/overview";
@@ -56,9 +56,14 @@ export const DashboardOverviewProvider: React.FC<{ children: React.ReactNode }> 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [rawOverview, setRawOverview] = useState<OrganizationOverviewResponse | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchOverview = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
+
     if (!activeProject?.id) {
+      setRawOverview(null);
+      setError(null);
       setLoading(false);
       return;
     }
@@ -66,13 +71,19 @@ export const DashboardOverviewProvider: React.FC<{ children: React.ReactNode }> 
     try {
       setLoading(true);
       setError(null);
+      setRawOverview(null);
       const data = await getOrganizationOverview(activeProject.id);
+      if (seq !== requestSeqRef.current) return;
       setRawOverview(data);
     } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
       console.error("Failed to load organization overview:", err);
+      setRawOverview(null);
       setError(err?.response?.data?.detail || err?.message || "Failed to load organization overview");
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [activeProject?.id]);
 

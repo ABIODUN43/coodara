@@ -108,6 +108,7 @@ export function RepositoryImportModal() {
   const {
     isRepositoryImportOpen,
     closeRepositoryImport,
+    openCreateOrganization,
     notifyRepositoryImported,
   } = useDashboardActionContext();
 
@@ -412,9 +413,18 @@ export function RepositoryImportModal() {
 
         {/* No organization */}
         {!organizationId && (
-          <div className="mb-3 rounded-lg bg-[var(--cd-risk-bg)] px-3 py-2 text-[12px] text-[var(--cd-risk)]">
-            Select or create an organization before
-            importing a repository.
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-[var(--cd-risk-bg)] px-3 py-2 text-[12px] text-[var(--cd-risk)]">
+            <span>Select or create an organization before importing a repository.</span>
+            <button
+              type="button"
+              onClick={() => {
+                handleClose();
+                openCreateOrganization();
+              }}
+              className="flex-shrink-0 cursor-pointer rounded-md bg-[var(--cd-accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--cd-accent-hover)]"
+            >
+              Create Organization
+            </button>
           </div>
         )}
 

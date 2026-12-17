@@ -1,26 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router-dom";
 import { RefreshCw, Sparkles, Code2, Network, Flame, HelpCircle, GitCompare, Compass, GitBranch } from "lucide-react";
 import { getArchitecture, getArchitectureInsights } from "@/api/architecture";
 import type { ArchitectureResponse, ArchitectureIssue } from "@/types/architecture";
 import { useProject } from "@/context/ProjectContext";
 import { useDashboardOverview } from "@/hooks/useDashboardOverview";
+import { EmptyOrganizationState } from "@/components/dashboard/EmptyOrganizationState";
 import { ArchitectureSummary } from "@/components/architecture/ArchitectureSummary";
 import { ArchitectureGraph } from "@/components/architecture/ArchitectureGraph";
 import { ComponentDetails } from "@/components/architecture/ComponentDetails";
 import { ArchitectureInsights } from "@/components/architecture/ArchitectureInsights";
 import { ArchitectureCodeStudio } from "@/components/architecture/ArchitectureCodeStudio";
 import { ArchitecturePipelineFlow } from "@/components/architecture/ArchitecturePipelineFlow";
-import { ArchitectureIntelligenceModal } from "@/components/architecture/ArchitectureIntelligenceModal";
+
 import { ArchitectureCommitDiffModal } from "@/components/architecture/ArchitectureCommitDiffModal";
 import { ArchitecturalImpactModal } from "@/components/architecture/ArchitecturalImpactModal";
+
+const ArchitectureIntelligenceModal = lazy(() =>
+  import("@/components/architecture/ArchitectureIntelligenceModal").then((m) => ({
+    default: m.ArchitectureIntelligenceModal,
+  }))
+);
 
 export function ArchitecturePage() {
   const { orgId: routeOrgId, repoId: routeRepoId } = useParams<{ orgId?: string; repoId?: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { activeProject } = useProject();
+  const { activeProject, loading: orgsLoading } = useProject();
   const { repos, loading: reposLoading } = useDashboardOverview();
+  const prevActiveOrgIdRef = useRef<number | string | undefined>(activeProject?.id);
 
   // Resolve canonical orgId and repoId with robust fallback hierarchy
   const effectiveOrgId =
@@ -61,8 +69,30 @@ export function ArchitecturePage() {
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    const prevOrgId = prevActiveOrgIdRef.current;
+    const nextOrgId = activeProject?.id;
+    prevActiveOrgIdRef.current = nextOrgId;
+
+    if (prevOrgId !== undefined && nextOrgId !== undefined && String(prevOrgId) !== String(nextOrgId)) {
+      setArchitecture(null);
+      setIssues([]);
+      setSelectedNodeId(null);
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("orgId");
+        next.delete("repoId");
+        next.delete("component");
+        return next;
+      });
+    }
+  }, [activeProject?.id, setSearchParams]);
+
   const load = useCallback(() => {
     if (!effectiveOrgId || !effectiveRepoId) {
+      setArchitecture(null);
+      setIssues([]);
+      setError(null);
       setLoading(false);
       return;
     }
@@ -92,11 +122,19 @@ export function ArchitecturePage() {
     setSearchParams(next);
   };
 
-  if (reposLoading && !architecture) {
+  if ((orgsLoading && !effectiveOrgId) || (reposLoading && !architecture)) {
     return (
       <div className="flex h-64 flex-col items-center justify-center rounded-xl p-8 text-center text-[13px] text-[var(--cd-ink-soft)]">
         <RefreshCw className="h-6 w-6 animate-spin text-[var(--cd-accent)] mb-3" />
         <div>Resolving repository architecture intelligence...</div>
+      </div>
+    );
+  }
+
+  if (!orgsLoading && !effectiveOrgId) {
+    return (
+      <div className="p-6">
+        <EmptyOrganizationState />
       </div>
     );
   }
@@ -361,31 +399,43 @@ export function ArchitecturePage() {
       )}
 
       {/* Why Architecture Intelligence (Distinction from Docs) Modal */}
-      <ArchitectureIntelligenceModal
-        isOpen={isCategoryModalOpen}
-        onClose={() => setIsCategoryModalOpen(false)}
-        onNavigateToStudio={() => {
-          setIsCategoryModalOpen(false);
-          setActiveTab("studio");
-        }}
-      />
+      {isCategoryModalOpen && (
+        <Suspense fallback={null}>
+          <ArchitectureIntelligenceModal
+            isOpen={isCategoryModalOpen}
+            onClose={() => setIsCategoryModalOpen(false)}
+            onNavigateToStudio={() => {
+              setIsCategoryModalOpen(false);
+              setActiveTab("studio");
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Commit-to-Commit Architectural Diff & Decision Evolution Modal */}
-      <ArchitectureCommitDiffModal
-        isOpen={isDiffModalOpen}
-        onClose={() => setIsDiffModalOpen(false)}
-        orgId={effectiveOrgId}
-        repositoryId={effectiveRepoId}
-      />
+      {isDiffModalOpen && (
+        <Suspense fallback={null}>
+          <ArchitectureCommitDiffModal
+            isOpen={isDiffModalOpen}
+            onClose={() => setIsDiffModalOpen(false)}
+            orgId={effectiveOrgId}
+            repositoryId={effectiveRepoId}
+          />
+        </Suspense>
+      )}
 
       {/* Architectural Impact & Consequence Simulation (Pillar 6) Modal */}
-      <ArchitecturalImpactModal
-        isOpen={isImpactModalOpen}
-        onClose={() => setIsImpactModalOpen(false)}
-        orgId={effectiveOrgId}
-        repositoryId={effectiveRepoId}
-        initialComponentId={selectedNodeId || undefined}
-      />
+      {isImpactModalOpen && (
+        <Suspense fallback={null}>
+          <ArchitecturalImpactModal
+            isOpen={isImpactModalOpen}
+            onClose={() => setIsImpactModalOpen(false)}
+            orgId={effectiveOrgId}
+            repositoryId={effectiveRepoId}
+            initialComponentId={selectedNodeId || undefined}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

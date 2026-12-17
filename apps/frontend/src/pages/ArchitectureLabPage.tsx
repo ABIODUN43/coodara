@@ -5,16 +5,18 @@ import {
   Layers,
   Sparkles,
   BookOpen,
+  FlaskConical,
 } from "lucide-react";
 import { useDashboardOverview } from "@/hooks/useDashboardOverview";
 import { useProject } from "@/context/ProjectContext";
 import { useArchitectureLab } from "@/hooks/useArchitectureLab";
+import { EmptyOrganizationState } from "@/components/dashboard/EmptyOrganizationState";
 import type { LabTabId } from "@/components/lab/LabNavigation";
 import { LabNavigation } from "@/components/lab/LabNavigation";
 import { LabContextBar } from "@/components/lab/LabContextBar";
 import { LabOverviewTab } from "@/components/lab/LabOverviewTab";
 import { HypothesisWorkspace } from "@/components/lab/HypothesisWorkspace";
-import { HypothesisModal } from "@/components/lab/HypothesisModal";
+import { HypothesisModal, type HypothesisPrefillData } from "@/components/lab/HypothesisModal";
 import { InterventionModal } from "@/components/lab/InterventionModal";
 import { ExperimentWorkspace } from "@/components/lab/ExperimentWorkspace";
 import { ExperimentModal } from "@/components/lab/ExperimentModal";
@@ -31,7 +33,7 @@ import type {
   InterventionCreateRequest,
 } from "@/types/lab";
 
-interface FindingHandoffState {
+export interface LabHandoffState {
   findingId?: string;
   findingTitle?: string;
   findingCategory?: string;
@@ -40,23 +42,41 @@ interface FindingHandoffState {
   repoName?: string;
   primaryComponent?: string;
   filePath?: string;
+  // What-If Simulation Handoff Fields
+  source?: "finding" | "what-if";
+  simulationId?: string;
+  proposedChange?: string;
+  interventionType?: string;
+  simulationSummary?: string;
+  directImpactCount?: number;
+  indirectImpactCount?: number;
+  boundariesCount?: number;
+  instabilityDelta?: number;
+  recommendedPattern?: string;
 }
 
 export function ArchitectureLabPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
 
-  const { activeProject } = useProject();
+  const { activeProject, loading: orgsLoading } = useProject();
   const { repos, repoData, allIssues } = useDashboardOverview();
 
-  const safeRepos = repos || [];
-  const safeRepoData = repoData || [];
-  const safeAllIssues = allIssues || [];
+  const safeRepos = useMemo(() => repos || [], [repos]);
+  const safeRepoData = useMemo(() => repoData || [], [repoData]);
+  const safeAllIssues = useMemo(() => allIssues || [], [allIssues]);
 
-  // Location state and query params (handoff from Findings or direct navigation)
-  const locationState = location.state as FindingHandoffState | undefined;
+  // Location state and query params (handoff from Findings, What-If Simulation, or direct navigation)
+  const locationState = location.state as LabHandoffState | undefined;
   const queryFindingId = searchParams.get("findingId");
+  const querySimulationId = searchParams.get("simulationId");
+  const queryComponentId = searchParams.get("componentId");
   const queryRepoId = searchParams.get("repoId");
+
+  const isSimulationHandoff = Boolean(
+    querySimulationId || locationState?.source === "what-if" || locationState?.simulationId
+  );
+  const isFindingHandoff = Boolean(queryFindingId || locationState?.findingId);
 
   // Active Tab
   const validTabs: LabTabId[] = [
@@ -69,7 +89,11 @@ export function ArchitectureLabPage() {
   ];
   const urlTab = searchParams.get("tab") as LabTabId;
   const initialTab: LabTabId =
-    validTabs.includes(urlTab) ? urlTab : queryFindingId ? "hypotheses" : "overview";
+    validTabs.includes(urlTab)
+      ? urlTab
+      : isSimulationHandoff || isFindingHandoff
+      ? "hypotheses"
+      : "overview";
   const [activeTab, setActiveTab] = useState<LabTabId>(initialTab);
 
   // Selected Repository
@@ -79,25 +103,27 @@ export function ArchitectureLabPage() {
     (safeRepos[0]?.id ? String(safeRepos[0].id) : "");
   const [selectedRepoId, setSelectedRepoId] = useState<string>(initialRepoId);
 
-  // Synchronize repoId if repos load asynchronously and none was preselected
+  // Synchronize repoId when repos load asynchronously or organization switches
   useEffect(() => {
-    if (!selectedRepoId && safeRepos.length > 0) {
+    if (safeRepos.length === 0) {
+      if (selectedRepoId) {
+        setSelectedRepoId("");
+      }
+      return;
+    }
+
+    const hasMatchingRepo = safeRepos.some((repo) => String(repo.id) === selectedRepoId);
+    if (!selectedRepoId || !hasMatchingRepo) {
       setSelectedRepoId(String(safeRepos[0].id));
     }
   }, [safeRepos, selectedRepoId]);
 
   // Connect the Architecture Lab hook
-  const lab = useArchitectureLab(activeProject?.id || 1, selectedRepoId);
+  const lab = useArchitectureLab(activeProject?.id, selectedRepoId);
 
   // Modals state
   const [showHypothesisModal, setShowHypothesisModal] = useState(false);
-  const [prefillFindingData, setPrefillFindingData] = useState<{
-    findingId?: string;
-    findingTitle?: string;
-    findingCategory?: string;
-    primaryComponent?: string;
-    severity?: string;
-  } | null>(null);
+  const [prefillFindingData, setPrefillFindingData] = useState<HypothesisPrefillData | null>(null);
 
   const [showInterventionModal, setShowInterventionModal] = useState(false);
   const [targetHypothesisForIntervention, setTargetHypothesisForIntervention] = useState<Hypothesis | null>(null);
@@ -110,10 +136,30 @@ export function ArchitectureLabPage() {
 
   const [showContextDrawer, setShowContextDrawer] = useState(false);
 
-  // Auto-open Hypothesis modal when handed off from a Finding
+  // Auto-open Hypothesis modal when handed off from a What-If simulation or Finding
   useEffect(() => {
-    if (queryFindingId || locationState?.findingId) {
+    if (isSimulationHandoff) {
       setPrefillFindingData({
+        source: "what-if",
+        simulationId: querySimulationId || locationState?.simulationId,
+        primaryComponent: queryComponentId || locationState?.primaryComponent,
+        proposedChange: locationState?.proposedChange,
+        interventionType: locationState?.interventionType,
+        simulationSummary: locationState?.simulationSummary,
+        directImpactCount: locationState?.directImpactCount,
+        indirectImpactCount: locationState?.indirectImpactCount,
+        boundariesCount: locationState?.boundariesCount,
+        instabilityDelta: locationState?.instabilityDelta,
+        recommendedPattern: locationState?.recommendedPattern,
+        findingTitle:
+          locationState?.simulationSummary ||
+          `What-If Simulation on ${queryComponentId || locationState?.primaryComponent || "Component"}`,
+      });
+      setShowHypothesisModal(true);
+      setActiveTab("hypotheses");
+    } else if (isFindingHandoff) {
+      setPrefillFindingData({
+        source: "finding",
         findingId: queryFindingId || locationState?.findingId,
         findingTitle: locationState?.findingTitle || `Finding ${queryFindingId}`,
         findingCategory: locationState?.findingCategory,
@@ -123,7 +169,7 @@ export function ArchitectureLabPage() {
       setShowHypothesisModal(true);
       setActiveTab("hypotheses");
     }
-  }, [queryFindingId, locationState]);
+  }, [queryFindingId, querySimulationId, queryComponentId, locationState, isSimulationHandoff, isFindingHandoff]);
 
   // Tab switcher
   const handleTabChange = (tab: LabTabId) => {
@@ -227,6 +273,22 @@ export function ArchitectureLabPage() {
     setActiveTab("hypotheses");
   };
 
+  if (orgsLoading && !activeProject) {
+    return (
+      <div className="min-h-screen bg-[var(--cd-bg)] text-[var(--cd-ink)] flex items-center justify-center p-8 text-xs text-[var(--cd-ink-faint)]">
+        Loading organizations...
+      </div>
+    );
+  }
+
+  if (!orgsLoading && !activeProject) {
+    return (
+      <div className="min-h-screen bg-[var(--cd-bg)] text-[var(--cd-ink)] p-4 sm:p-6 lg:p-8">
+        <EmptyOrganizationState />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[var(--cd-bg)] text-[var(--cd-ink)] flex flex-col">
       {/* Top Context Bar */}
@@ -265,8 +327,32 @@ export function ArchitectureLabPage() {
         </button>
       </div>
 
+      {/* Linked Simulation Banner if navigated from What-If Simulation */}
+      {isSimulationHandoff && (
+        <div className="mx-4 sm:mx-6 mt-4 flex items-center justify-between rounded-lg border border-purple-500/30 bg-purple-500/10 px-4 py-2.5 text-xs text-purple-900 dark:text-purple-200">
+          <div className="flex items-center gap-2 truncate">
+            <FlaskConical className="h-4 w-4 text-purple-500 flex-shrink-0" />
+            <span className="font-semibold">Promoted from What-If Simulation:</span>
+            <span className="truncate font-mono">
+              {locationState?.simulationSummary || locationState?.primaryComponent || querySimulationId}
+            </span>
+            {(locationState?.simulationId || querySimulationId) && (
+              <span className="hidden sm:inline-block rounded bg-purple-500/20 px-1.5 py-0.5 text-[10px] font-mono font-bold text-purple-700 dark:text-purple-300 border border-purple-500/30">
+                {locationState?.simulationId || querySimulationId}
+              </span>
+            )}
+          </div>
+          <Link
+            to={selectedRepoId ? `/architecture?repoId=${selectedRepoId}` : "/architecture"}
+            className="text-[11px] underline text-purple-600 dark:text-purple-400 hover:text-purple-800 ml-2 flex-shrink-0"
+          >
+            Return to Architecture Map
+          </Link>
+        </div>
+      )}
+
       {/* Linked Finding Banner if navigated from Findings */}
-      {queryFindingId && (
+      {queryFindingId && !isSimulationHandoff && (
         <div className="mx-4 sm:mx-6 mt-4 flex items-center justify-between rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-4 py-2 text-xs text-indigo-900 dark:text-indigo-200">
           <div className="flex items-center gap-2 truncate">
             <Sparkles className="h-4 w-4 text-indigo-500 flex-shrink-0" />

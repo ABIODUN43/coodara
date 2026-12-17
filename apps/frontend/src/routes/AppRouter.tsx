@@ -1,52 +1,64 @@
-import { createBrowserRouter, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { lazy } from "react";
+import { createBrowserRouter, Navigate } from "react-router-dom";
 
 import { AppLayout } from "@/components/common/AppLayout";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { RouteErrorBoundary } from "@/components/common/RouteErrorBoundary";
 
-import { LandingPage } from "@/pages/LandingPage";
-import { LoginPage } from "@/pages/LoginPage";
-import AuthCallbackPage from "@/features/auth/pages/AuthCallbackPage";
-
 import { DashboardLayout } from "@/components/layouts/DashboardLayout";
-import { DashboardHome } from "@/pages/DashboardHome";
-import { RepositoriesPage } from "@/pages/RepositoriesPage";
-import { AnalysisPage } from "@/pages/AnalysisPage";
-import { ArchitecturePage } from "@/pages/ArchitecturePage";
-import { FindingsPage } from "@/pages/FindingsPage";
-import { ArchitectureLabPage } from "@/pages/ArchitectureLabPage";
-import { ExplorerPage } from "@/pages/ExplorerPage";
-import { AIAssistantPage } from "@/pages/AIAssistantPage";
-import { ReportsPage } from "@/pages/ReportsPage";
-import { ActivityPage } from "@/pages/ActivityPage";
-import { IntegrationsPage } from "@/pages/IntegrationsPage";
-import { WorkspaceSettingsPage } from "@/pages/WorkspaceSettingsPage";
-import { ProjectSettingsPage } from "@/pages/ProjectSettingsPage";
+import {
+  LegacyRepoAnalysisRedirect,
+  LegacyArchitectureRedirect,
+  ExplorerRedirect,
+} from "@/routes/redirects";
 
-/**
- * Redirect helper for legacy /dashboard/organizations/:orgId/repositories/:repoId/analysis paths
- */
-function LegacyRepoAnalysisRedirect() {
-  const { repoId } = useParams<{ repoId?: string }>();
-  if (repoId) {
-    return <Navigate to={`/repositories/${repoId}`} replace />;
-  }
-  return <Navigate to="/repositories" replace />;
-}
+// Lazy-loaded feature pages for intelligent route-level code splitting
+const LandingPage = lazy(() =>
+  import("@/pages/LandingPage").then((m) => ({ default: m.LandingPage }))
+);
+const LoginPage = lazy(() =>
+  import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage }))
+);
+const AuthCallbackPage = lazy(() =>
+  import("@/features/auth/pages/AuthCallbackPage")
+);
 
-/**
- * Redirect helper for legacy /dashboard/organizations/:orgId/repositories/:repoId/architecture paths
- * Preserves orgId, repoId, and query parameters (such as ?tab=studio&component=...)
- */
-function LegacyArchitectureRedirect() {
-  const { orgId, repoId } = useParams<{ orgId?: string; repoId?: string }>();
-  const [searchParams] = useSearchParams();
-  const query = new URLSearchParams(searchParams);
-  if (orgId && !query.has("orgId")) query.set("orgId", orgId);
-  if (repoId && !query.has("repoId")) query.set("repoId", repoId);
-  const searchStr = query.toString() ? `?${query.toString()}` : "";
-  return <Navigate to={`/architecture${searchStr}`} replace />;
-}
+const DashboardHome = lazy(() =>
+  import("@/pages/DashboardHome").then((m) => ({ default: m.DashboardHome }))
+);
+const RepositoriesPage = lazy(() =>
+  import("@/pages/RepositoriesPage").then((m) => ({ default: m.RepositoriesPage }))
+);
+const AnalysisPage = lazy(() =>
+  import("@/pages/AnalysisPage").then((m) => ({ default: m.AnalysisPage }))
+);
+const ArchitecturePage = lazy(() =>
+  import("@/pages/ArchitecturePage").then((m) => ({ default: m.ArchitecturePage }))
+);
+const FindingsPage = lazy(() =>
+  import("@/pages/FindingsPage").then((m) => ({ default: m.FindingsPage }))
+);
+const ArchitectureLabPage = lazy(() =>
+  import("@/pages/ArchitectureLabPage").then((m) => ({ default: m.ArchitectureLabPage }))
+);
+const AIAssistantPage = lazy(() =>
+  import("@/pages/AIAssistantPage").then((m) => ({ default: m.AIAssistantPage }))
+);
+const ReportsPage = lazy(() =>
+  import("@/pages/ReportsPage").then((m) => ({ default: m.ReportsPage }))
+);
+const ActivityPage = lazy(() =>
+  import("@/pages/ActivityPage").then((m) => ({ default: m.ActivityPage }))
+);
+const IntegrationsPage = lazy(() =>
+  import("@/pages/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage }))
+);
+const WorkspaceSettingsPage = lazy(() =>
+  import("@/pages/WorkspaceSettingsPage").then((m) => ({ default: m.WorkspaceSettingsPage }))
+);
+const ProjectSettingsPage = lazy(() =>
+  import("@/pages/ProjectSettingsPage").then((m) => ({ default: m.ProjectSettingsPage }))
+);
 
 export const router = createBrowserRouter([
   {
@@ -117,10 +129,10 @@ export const router = createBrowserRouter([
             element: <ArchitectureLabPage />,
           },
 
-          // Surface 8: Codebase Explorer
+          // Surface 8: Codebase Explorer (Redirects to Code Studio preserving context)
           {
             path: "/explorer",
-            element: <ExplorerPage />,
+            element: <ExplorerRedirect />,
           },
 
           // Surface 9: Architecture Chat

@@ -76,7 +76,7 @@ class OrganizationService:
 
         slug = payload.slug
         if not slug:
-            base_slug = re.sub(r"[^a-z0-9]+", "-", payload.name.lower()).strip("-")
+            base_slug = re.sub(r"[^a-z0-9]+", "-", payload.name.lower()).strip("-") or "org"
             slug = f"{base_slug}-{uuid.uuid4().hex[:6]}"
 
         existing = await self.organization_repository.get_by_slug(

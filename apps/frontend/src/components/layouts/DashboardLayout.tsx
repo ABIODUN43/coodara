@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useState, Suspense } from "react";
 import { Outlet } from "react-router-dom";
 
 import { Sidebar } from "../dashboard/Sidebar";
 import { TopNavbar } from "../dashboard/TopNavbar";
+import { CreateOrganizationModal } from "../dashboard/CreateOrganizationModal";
 import { RepositoryImportModal } from "../dashboard/RepositoryImportModal";
+import { RouteLoadingFallback } from "@/components/common/RouteLoadingFallback";
 
 import { ProjectProvider } from "@/context/ProjectContext";
 import { DashboardActionProvider } from "@/context/DashboardActionContext";
@@ -39,10 +41,13 @@ export function DashboardLayout() {
               <TopNavbar onOpenSidebar={() => setIsMobileSidebarOpen(true)} />
 
               <main className="flex-1 overflow-y-auto">
-                <Outlet />
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <Outlet />
+                </Suspense>
               </main>
             </div>
 
+            <CreateOrganizationModal />
             <RepositoryImportModal />
           </div>
         </DashboardOverviewProvider>

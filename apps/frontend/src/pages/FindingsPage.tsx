@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useDashboardOverview } from "@/hooks/useDashboardOverview";
 import { useProject } from "@/context/ProjectContext";
+import { EmptyOrganizationState } from "@/components/dashboard/EmptyOrganizationState";
 import { updateIssueStatus } from "@/api/architecture";
 import { RiskRow } from "@/components/risks/RiskRow";
 import { RiskInspector } from "@/components/risks/RiskInspector";
@@ -19,7 +20,7 @@ import { RiskInspector } from "@/components/risks/RiskInspector";
 export function FindingsPage() {
   const { id: routeFindingId } = useParams<{ id?: string }>();
   const [searchParams] = useSearchParams();
-  const { activeProject } = useProject();
+  const { activeProject, loading: orgsLoading } = useProject();
   const {
     loading,
     allIssues,
@@ -46,6 +47,13 @@ export function FindingsPage() {
     }
   }, [routeFindingId, searchParams]);
 
+  useEffect(() => {
+    setSelectedRepo("all");
+    setResolvedOverrides({});
+    if (!routeFindingId && !searchParams.get("finding")) {
+      setSelectedIssueId(null);
+    }
+  }, [activeProject?.id, routeFindingId, searchParams]);
   // Check resolved status with optimistic overrides
   const isIssueResolved = useCallback(
     (issueId: string, status?: string) => {
@@ -194,6 +202,22 @@ export function FindingsPage() {
     allIssues.forEach((i) => set.add(i.repoName));
     return Array.from(set).sort();
   }, [allIssues]);
+
+  if (orgsLoading && !activeProject) {
+    return (
+      <div className="flex h-full min-h-[calc(100vh-52px)] items-center justify-center bg-[var(--cd-bg)] p-8 text-xs text-[var(--cd-ink-faint)]">
+        Loading organizations...
+      </div>
+    );
+  }
+
+  if (!orgsLoading && !activeProject) {
+    return (
+      <div className="flex h-full min-h-[calc(100vh-52px)] flex-col bg-[var(--cd-bg)] p-4 sm:p-6 lg:p-8">
+        <EmptyOrganizationState />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full min-h-[calc(100vh-52px)] flex-col bg-[var(--cd-bg)] p-4 sm:p-6 lg:p-8">

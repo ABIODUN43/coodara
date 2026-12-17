@@ -278,7 +278,7 @@ export function TopNavbar({ onOpenSidebar }: TopNavbarProps) {
                 <Dropdown.Item
                   id="settings"
                   textValue="Settings"
-                  onAction={() => navigate("/dashboard/settings")}
+                  onAction={() => navigate("/settings/workspace")}
                   className="cursor-pointer rounded-[6px] px-2 py-1.5 text-xs text-[var(--cd-ink)] hover:bg-[var(--cd-sunken)]"
                 >
                   <div className="flex w-full items-center justify-between gap-2">

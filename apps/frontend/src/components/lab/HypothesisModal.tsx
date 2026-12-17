@@ -1,18 +1,31 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, Plus, Sliders, Sparkles, X } from "lucide-react";
+import { AlertCircle, FlaskConical, Plus, Sliders, Sparkles, X } from "lucide-react";
 import type { HypothesisCreateRequest, HypothesisStatus } from "@/types/lab";
+
+export interface HypothesisPrefillData {
+  findingId?: string;
+  findingTitle?: string;
+  findingCategory?: string;
+  primaryComponent?: string;
+  severity?: string;
+  // What-If Simulation Handoff Fields
+  source?: "finding" | "what-if";
+  simulationId?: string;
+  proposedChange?: string;
+  interventionType?: string;
+  simulationSummary?: string;
+  directImpactCount?: number;
+  indirectImpactCount?: number;
+  boundariesCount?: number;
+  instabilityDelta?: number;
+  recommendedPattern?: string;
+}
 
 interface HypothesisModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (payload: HypothesisCreateRequest) => Promise<void>;
-  prefillData?: {
-    findingId?: string;
-    findingTitle?: string;
-    findingCategory?: string;
-    primaryComponent?: string;
-    severity?: string;
-  } | null;
+  prefillData?: HypothesisPrefillData | null;
 }
 
 export function HypothesisModal({
@@ -29,7 +42,35 @@ export function HypothesisModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (prefillData?.findingTitle) {
+    if (prefillData?.source === "what-if" || prefillData?.simulationId) {
+      const comp = prefillData.primaryComponent || "target component";
+      const intervention = prefillData.interventionType
+        ? prefillData.interventionType.replace(/_/g, " ")
+        : prefillData.proposedChange || "architectural intervention";
+      setTitle(`Evaluate ${intervention}: ${comp}`);
+      setQuestion(
+        `Will applying '${intervention}' to ${comp} contain downstream dependencies (${
+          prefillData.directImpactCount ?? 0
+        } direct, ${prefillData.indirectImpactCount ?? 0} transitive) without exceeding acceptable coupling limits?`
+      );
+      setDescription(
+        `Formulated from deterministic What-If simulation (${prefillData.simulationId || "ephemeral"}).\n` +
+        `Target Component: ${comp}\n` +
+        `Simulated Impact: ${prefillData.directImpactCount ?? 0} direct, ${prefillData.indirectImpactCount ?? 0} transitive components, ${
+          prefillData.boundariesCount ?? 0
+        } boundaries crossed.\n` +
+        `Instability Delta: ${
+          prefillData.instabilityDelta !== undefined
+            ? prefillData.instabilityDelta > 0
+              ? `+${prefillData.instabilityDelta}`
+              : `${prefillData.instabilityDelta}`
+            : "0"
+        }.\n` +
+        `Recommended Pattern: ${prefillData.recommendedPattern || "Port/Adapter decoupling"}.\n` +
+        `Static AST call-graph simulation results carried as baseline empirical evidence.`
+      );
+      setStatus("READY");
+    } else if (prefillData?.findingTitle) {
       setTitle(`Remediate finding: ${prefillData.findingTitle}`);
       setQuestion(
         `Will addressing ${prefillData.findingCategory || "structural risk"} in ${
@@ -106,7 +147,38 @@ export function HypothesisModal({
           </p>
         </div>
 
-        {prefillData?.findingTitle && (
+        {prefillData?.source === "what-if" || prefillData?.simulationId ? (
+          <div className="mb-4 rounded-lg border border-purple-500/30 bg-purple-500/10 p-3 text-xs text-purple-900 dark:text-purple-200 flex items-start gap-2.5">
+            <FlaskConical className="h-4 w-4 text-purple-500 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold">Context from What-If Simulation:</span>
+                <span className="font-mono text-[11px] font-bold text-purple-700 dark:text-purple-300">
+                  {prefillData.simulationId || "Deterministic AST Run"}
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--cd-ink-soft)] font-sans">
+                {prefillData.simulationSummary || prefillData.findingTitle}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] pt-1">
+                <span className="rounded bg-[var(--cd-surface)] px-1.5 py-0.5 border border-[var(--cd-border-soft)]">
+                  Target: <strong>{prefillData.primaryComponent || "Component"}</strong>
+                </span>
+                <span className="rounded bg-[var(--cd-surface)] px-1.5 py-0.5 border border-[var(--cd-border-soft)] text-rose-600">
+                  {prefillData.directImpactCount ?? 0} Direct Deps
+                </span>
+                <span className="rounded bg-[var(--cd-surface)] px-1.5 py-0.5 border border-[var(--cd-border-soft)] text-amber-600">
+                  {prefillData.indirectImpactCount ?? 0} Transitive Deps
+                </span>
+                {prefillData.boundariesCount !== undefined && (
+                  <span className="rounded bg-[var(--cd-surface)] px-1.5 py-0.5 border border-[var(--cd-border-soft)] text-purple-600">
+                    {prefillData.boundariesCount} Boundaries
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : prefillData?.findingTitle ? (
           <div className="mb-4 rounded-lg border border-indigo-500/20 bg-indigo-500/5 p-3 text-xs text-indigo-900 dark:text-indigo-200 flex items-start gap-2">
             <Sparkles className="h-4 w-4 text-indigo-500 shrink-0 mt-0.5" />
             <div>
@@ -118,7 +190,7 @@ export function HypothesisModal({
               )}
             </div>
           </div>
-        )}
+        ) : null}
 
         {error && (
           <div className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
