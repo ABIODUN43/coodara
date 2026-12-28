@@ -4,10 +4,17 @@ interface RouteLoadingFallbackProps {
 
 export function RouteLoadingFallback({ label = "Loading view..." }: RouteLoadingFallbackProps) {
   return (
-    <div className="flex min-h-[400px] w-full flex-col items-center justify-center gap-3 p-8 text-center animate-in fade-in duration-200">
-      <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--cd-accent)] border-t-transparent" />
-      <div className="text-[12.5px] font-medium text-[var(--cd-ink)]">{label}</div>
-      <div className="text-[11px] text-[var(--cd-ink-faint)]">Resolving architectural components</div>
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[360px] w-full flex-col items-center justify-center gap-2.5 bg-[var(--cd-bg)] p-8 text-center"
+    >
+      <div
+        className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--cd-accent)] border-t-transparent"
+        aria-hidden="true"
+      />
+      <div className="text-[13px] font-medium text-[var(--cd-ink)]">{label}</div>
+      <div className="text-[12px] text-[var(--cd-ink-faint)]">Resolving view components</div>
     </div>
   );
 }
