@@ -23,8 +23,8 @@ vi.mock("@/context/ProjectContext", () => ({
 const mockOverview = {
   loading: false,
   repos: [
-    { id: 10, name: "billing-service", full_name: "coodara/billing-service", default_branch: "main" },
-    { id: 20, name: "auth-gateway", full_name: "coodara/auth-gateway", default_branch: "main" },
+    { id: 10, organization_id: 1, name: "billing-service", full_name: "coodara/billing-service", default_branch: "main" },
+    { id: 20, organization_id: 1, name: "auth-gateway", full_name: "coodara/auth-gateway", default_branch: "main" },
   ],
   repoData: [
     {

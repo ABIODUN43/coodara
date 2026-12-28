@@ -3,6 +3,8 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom";
 import { ReportsPage } from "@/pages/ReportsPage";
 import * as architectureApi from "@/api/architecture";
+import * as analysesApi from "@/api/analyses";
+import type { Analysis } from "@/types/analysis";
 import type { ArchitectureReportResponse } from "@/types/architecture";
 
 vi.mock("@/context/ProjectContext", () => ({
@@ -15,8 +17,8 @@ vi.mock("@/context/ProjectContext", () => ({
 const mockOverview = {
   loading: false,
   repos: [
-    { id: 10, name: "billing-service", primary_language: "Python" },
-    { id: 20, name: "auth-gateway", primary_language: "TypeScript" },
+    { id: 10, organization_id: 1, name: "billing-service", primary_language: "Python" },
+    { id: 20, organization_id: 1, name: "auth-gateway", primary_language: "TypeScript" },
   ],
   repoData: [],
   totalRepos: 2,
@@ -39,6 +41,7 @@ const mockOverview = {
     { name: "FastAPI", count: 1, confidence: 0.95 },
     { name: "PostgreSQL", count: 1, confidence: 0.98 },
   ],
+  refreshOverview: vi.fn().mockResolvedValue(undefined),
   criticalFindingsCount: 0,
   warningFindingsCount: 0,
 };
@@ -279,4 +282,74 @@ describe("ReportsPage - Architecture Intelligence Report UX", () => {
     expect(screen.getByText(/8\. Architecture Decision Records \(ADRs\)/)).toBeDefined();
     expect(screen.getByText(/5\. Dependency Hotspots & Boundary Violations/)).toBeDefined();
   });
+  it("renders unavailable breakdowns without replacing them with zero", async () => {
+    const missing = { ...sampleReport, executive_summary: { ...sampleReport.executive_summary,
+      maintainability: null, complexity: null, coupling: null, modularity: null } };
+    vi.spyOn(architectureApi, "fetchArchitectureReport").mockResolvedValue(missing);
+    render(<MemoryRouter><ReportsPage /></MemoryRouter>);
+    await screen.findByText("Software Architecture Intelligence Report: billing-service");
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+  });
+
+  it.each(["completed", "failed", "cancelled"] as const)(
+    "polls the created job and handles %s", async (status) => {
+      const job: Analysis = { id: 701, repository_id: 10, status: "queued", progress: 0,
+        started_at: null, completed_at: null, error_message: null, created_at: "", updated_at: "" };
+      const fetch = vi.spyOn(architectureApi, "fetchArchitectureReport").mockReset()
+        .mockRejectedValueOnce(new Error("No report"))
+        .mockResolvedValue({ ...sampleReport, meta: { ...sampleReport.meta, analysis_job_id: 701 } });
+      vi.spyOn(analysesApi, "startAnalysis").mockResolvedValue(job);
+      const poll = vi.spyOn(analysesApi, "getAnalysis").mockResolvedValue({ ...job, status });
+      const view = render(<MemoryRouter><ReportsPage /></MemoryRouter>);
+      const button = await screen.findByRole("button", { name: "Analyze & Generate Report" });
+      vi.useFakeTimers();
+      try {
+        await act(async () => { fireEvent.click(button); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+        expect(poll).toHaveBeenCalledWith(1, 10, 701, expect.any(AbortSignal));
+        if (status === "completed") {
+          expect(screen.getByText("Software Architecture Intelligence Report: billing-service")).toBeDefined();
+          expect(fetch).toHaveBeenCalledTimes(2);
+        } else {
+          expect(screen.getByText(status === "cancelled" ? "Analysis was cancelled." :
+            "Analysis failed. Please check repository settings and retry.")).toBeDefined();
+        }
+        expect(screen.queryByText("Analyzing Codebase & Compiling Report")).toBeNull();
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it("ignores a delayed old-repository poll after switching and aborts on unmount", async () => {
+    const job: Analysis = { id: 702, repository_id: 10, status: "running", progress: 30,
+      started_at: null, completed_at: null, error_message: null, created_at: "", updated_at: "" };
+    let resolve!: (value: Analysis) => void;
+    const delayed = new Promise<Analysis>((res) => { resolve = res; });
+    const fetch = vi.spyOn(architectureApi, "fetchArchitectureReport").mockReset()
+      .mockRejectedValue(new Error("No report"));
+    vi.spyOn(analysesApi, "startAnalysis").mockResolvedValue(job);
+    const poll = vi.spyOn(analysesApi, "getAnalysis").mockReturnValue(delayed);
+    const view = render(<MemoryRouter><ReportsPage /></MemoryRouter>);
+    const button = await screen.findByRole("button", { name: "Analyze & Generate Report" });
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(button); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      const signal = poll.mock.calls[0][3] as AbortSignal;
+      await act(async () => { fireEvent.change(screen.getByRole("combobox"), { target: { value: "20" } }); });
+      expect(signal.aborted).toBe(true);
+      await act(async () => { resolve({ ...job, status: "completed" }); });
+      expect(fetch).not.toHaveBeenCalledWith(1, 10, expect.anything());
+      expect(screen.queryByText("Analyzing Codebase & Compiling Report")).toBeNull();
+      view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(poll).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
 });

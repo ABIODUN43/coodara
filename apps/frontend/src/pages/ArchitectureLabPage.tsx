@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo } from "react";
 import { useSearchParams, useLocation, Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -60,7 +60,7 @@ export function ArchitectureLabPage() {
   const location = useLocation();
 
   const { activeProject, loading: orgsLoading } = useProject();
-  const { repos, repoData, allIssues } = useDashboardOverview();
+  const { repos, repoData, allIssues, loading: reposLoading } = useDashboardOverview();
 
   const safeRepos = useMemo(() => repos || [], [repos]);
   const safeRepoData = useMemo(() => repoData || [], [repoData]);
@@ -106,20 +106,26 @@ export function ArchitectureLabPage() {
   // Synchronize repoId when repos load asynchronously or organization switches
   useEffect(() => {
     if (safeRepos.length === 0) {
-      if (selectedRepoId) {
+      if (!reposLoading && selectedRepoId) {
         setSelectedRepoId("");
       }
       return;
     }
 
+    if (queryRepoId && safeRepos.some((repo) => String(repo.id) === queryRepoId)) {
+      if (selectedRepoId !== queryRepoId) setSelectedRepoId(queryRepoId);
+      return;
+    }
     const hasMatchingRepo = safeRepos.some((repo) => String(repo.id) === selectedRepoId);
     if (!selectedRepoId || !hasMatchingRepo) {
       setSelectedRepoId(String(safeRepos[0].id));
     }
-  }, [safeRepos, selectedRepoId]);
+  }, [safeRepos, selectedRepoId, queryRepoId, reposLoading]);
 
   // Connect the Architecture Lab hook
-  const lab = useArchitectureLab(activeProject?.id, selectedRepoId);
+  const scopedRepoId = safeRepos.some((repo) => String(repo.id) === selectedRepoId && String(repo.organization_id) === String(activeProject?.id))
+    ? selectedRepoId : undefined;
+  const lab = useArchitectureLab(activeProject?.id, scopedRepoId);
 
   // Modals state
   const [showHypothesisModal, setShowHypothesisModal] = useState(false);
@@ -135,6 +141,18 @@ export function ArchitectureLabPage() {
   const [preselectedDecisionHypothesisId, setPreselectedDecisionHypothesisId] = useState<number | null>(null);
 
   const [showContextDrawer, setShowContextDrawer] = useState(false);
+
+  useLayoutEffect(() => {
+    setShowHypothesisModal(false);
+    setPrefillFindingData(null);
+    setShowInterventionModal(false);
+    setTargetHypothesisForIntervention(null);
+    setShowExperimentModal(false);
+    setTargetHypothesisForExperiment(null);
+    setShowDecisionModal(false);
+    setPreselectedDecisionHypothesisId(null);
+    setShowContextDrawer(false);
+  }, [activeProject?.id, selectedRepoId]);
 
   // Auto-open Hypothesis modal when handed off from a What-If simulation or Finding
   useEffect(() => {
@@ -370,6 +388,12 @@ export function ArchitectureLabPage() {
 
       {/* Main Content Area */}
       <main className="flex-1 p-4 sm:p-6 max-w-7xl mx-auto w-full">
+        {Object.entries(lab.listStates).filter(([, state]) => state === "error" || state === "stale").map(([name, state]) => (
+          <div key={name} role="alert" className="mb-3 rounded-lg border border-[var(--cd-border)] p-3 text-[var(--cd-ink)]">
+            {name} {state === "stale" ? "is stale" : "is unavailable"}.{" "}
+            <button className="underline" onClick={() => void lab.refresh()}>Retry {name}</button>
+          </div>
+        ))}
         {/* Error Notification */}
         {lab.error && (
           <div className="mb-6 p-4 rounded-xl bg-rose-950/40 border border-rose-900/50 text-rose-300 flex items-start justify-between gap-3 text-xs">
