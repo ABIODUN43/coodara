@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -79,6 +80,11 @@ def make_db() -> MagicMock:
 
     db.commit = AsyncMock()
     db.rollback = AsyncMock()
+    metric_rows = [SimpleNamespace(analysis_result_id=result_id, maintainability=85.0, complexity=5.0)
+                   for result_id in (200, 201)]
+    rows = MagicMock()
+    rows.scalars.return_value.all.return_value = metric_rows
+    db.execute = AsyncMock(return_value=rows)
 
     return db
 

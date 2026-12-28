@@ -2,15 +2,16 @@ import logo from "@/assets/images/coodara-logo.jpeg";
 
 export function Logo({ collapsed = false }: { collapsed?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center gap-2">
       <img
         src={logo}
-        alt="Coodara"
-        className="h-7 w-7 rounded-[6px] object-cover flex-shrink-0"
+        alt={collapsed ? "Coodara" : ""}
+        aria-hidden={collapsed ? undefined : true}
+        className="h-6 w-6 shrink-0 rounded-[4px] border border-[var(--cd-border)] object-cover"
       />
 
       {!collapsed && (
-        <span className="text-[16px] font-semibold tracking-tight text-[var(--cd-ink)] font-heading select-none">
+        <span className="text-[15px] font-semibold tracking-[-0.02em] text-[var(--cd-ink)] select-none">
           Coodara
         </span>
       )}

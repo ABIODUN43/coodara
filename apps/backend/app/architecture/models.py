@@ -145,6 +145,10 @@ class ArchitectureEdge:
     source: str
     target: str
     kind: str = "import"
+    boundary_status: str | None = None
+    is_intentional: bool | None = None
+    rationale: str | None = None
+    boundary_source: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +165,7 @@ class ArchitectureGraph:
     version: int
     nodes: tuple[ArchitectureNode, ...]
     edges: tuple[ArchitectureEdge, ...]
+    complete: bool = False
 
     @property
     def node_count(self) -> int:
@@ -249,7 +254,7 @@ class ArchitectureSnapshot:
 
     version: int
     graph: ArchitectureGraph
-    score: ArchitectureScoreSnapshot
+    score: ArchitectureScoreSnapshot | None
 
     issues: tuple[
         ArchitectureIssueSnapshot,

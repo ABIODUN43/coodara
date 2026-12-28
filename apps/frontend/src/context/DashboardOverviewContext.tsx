@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useProject } from "@/context/ProjectContext";
+import { useOptionalDashboardActionContext } from "@/context/DashboardActionContext";
 import { getOrganizationOverview } from "@/api/overview";
 import type { OrganizationOverviewResponse } from "@/types/overview";
 import type { Repository } from "@/types/repository";
@@ -23,18 +24,18 @@ const defaultOverviewData: DashboardOverviewData = {
   totalFiles: 0,
   totalClasses: 0,
   totalFunctions: 0,
-  healthScore: 100,
-  healthLabel: "Healthy",
+  healthScore: null,
+  healthLabel: null,
   riskLevel: "Low",
   criticalFindingsCount: 0,
   warningFindingsCount: 0,
   lastSnapshotIso: null,
   mostAtRiskRepo: null,
   healthBreakdown: {
-    maintainability: 0,
-    complexity: 0,
-    coupling: 0,
-    modularity: 0,
+    maintainability: null,
+    complexity: null,
+    coupling: null,
+    modularity: null,
   },
   allIssues: [],
   allRecommendations: [],
@@ -53,42 +54,125 @@ const DashboardOverviewContext = createContext<DashboardOverviewContextValue>({
 
 export const DashboardOverviewProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { activeProject } = useProject();
+  const actionContext = useOptionalDashboardActionContext();
+  const repositoryImportVersion = actionContext?.repositoryImportVersion ?? 0;
+
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [rawOverview, setRawOverview] = useState<OrganizationOverviewResponse | null>(null);
   const requestSeqRef = useRef(0);
+  const rawOverviewOrgIdRef = useRef<number | null>(null);
+  const prevImportVersionRef = useRef(repositoryImportVersion);
 
-  const fetchOverview = useCallback(async () => {
-    const seq = ++requestSeqRef.current;
+  const fetchOverview = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const seq = ++requestSeqRef.current;
+      const orgId = activeProject?.id;
 
-    if (!activeProject?.id) {
-      setRawOverview(null);
-      setError(null);
-      setLoading(false);
+      if (!orgId) {
+        rawOverviewOrgIdRef.current = null;
+        setRawOverview(null);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+
+      const isSameOrgWithData =
+        rawOverviewOrgIdRef.current !== null &&
+        String(rawOverviewOrgIdRef.current) === String(orgId);
+      const isSilent = Boolean(options?.silent && isSameOrgWithData);
+
+      try {
+        if (!isSilent) {
+          setLoading(true);
+          if (!isSameOrgWithData) {
+            rawOverviewOrgIdRef.current = null;
+            setRawOverview(null);
+          }
+        }
+        setError(null);
+
+        const data = await getOrganizationOverview(orgId);
+        if (seq !== requestSeqRef.current) return;
+        rawOverviewOrgIdRef.current = data.organization_id;
+        setRawOverview(data);
+      } catch (err: any) {
+        if (seq !== requestSeqRef.current) return;
+        console.error("Failed to load organization overview:", err);
+        if (!isSameOrgWithData) {
+          rawOverviewOrgIdRef.current = null;
+          setRawOverview(null);
+        }
+        setError(err?.response?.data?.detail || err?.message || "Failed to load organization overview");
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeProject?.id],
+  );
+
+  useEffect(() => {
+    void fetchOverview();
+  }, [fetchOverview]);
+
+  // Refresh overview whenever a repository is imported via RepositoryImportModal
+  useEffect(() => {
+    if (repositoryImportVersion > prevImportVersionRef.current) {
+      prevImportVersionRef.current = repositoryImportVersion;
+      if (activeProject?.id) {
+        void fetchOverview({ silent: true });
+      }
+    }
+  }, [repositoryImportVersion, activeProject?.id, fetchOverview]);
+
+  // Poll overview in the background while any repository analysis is active
+  const hasActiveAnalysis = useMemo(
+    () =>
+      Boolean(
+        rawOverview?.repos?.some(
+          (r) =>
+            r.latest_analysis_status === "pending" ||
+            r.latest_analysis_status === "queued" ||
+            r.latest_analysis_status === "running",
+        ),
+      ),
+    [rawOverview],
+  );
+
+  useEffect(() => {
+    if (!hasActiveAnalysis || !activeProject?.id) {
       return;
     }
 
-    try {
-      setLoading(true);
-      setError(null);
-      setRawOverview(null);
-      const data = await getOrganizationOverview(activeProject.id);
-      if (seq !== requestSeqRef.current) return;
-      setRawOverview(data);
-    } catch (err: any) {
-      if (seq !== requestSeqRef.current) return;
-      console.error("Failed to load organization overview:", err);
-      setRawOverview(null);
-      setError(err?.response?.data?.detail || err?.message || "Failed to load organization overview");
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    async function schedulePoll() {
+      if (cancelled) return;
+      await fetchOverview({ silent: true });
+      if (!cancelled) {
+        timerId = window.setTimeout(() => {
+          void schedulePoll();
+        }, 3000);
       }
     }
-  }, [activeProject?.id]);
 
-  useEffect(() => {
-    fetchOverview();
+    timerId = window.setTimeout(() => {
+      void schedulePoll();
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [hasActiveAnalysis, activeProject?.id, fetchOverview]);
+
+  const refreshOverview = useCallback(async () => {
+    await fetchOverview({ silent: true });
   }, [fetchOverview]);
 
   const overviewData = useMemo<DashboardOverviewData>(() => {
@@ -120,9 +204,10 @@ export const DashboardOverviewProvider: React.FC<{ children: React.ReactNode }> 
     // Find most at risk repo
     let mostAtRiskRepo: DashboardOverviewData["mostAtRiskRepo"] = null;
     if (rawOverview.repos.length > 0) {
-      const sorted = [...rawOverview.repos].sort((a, b) => a.health_score - b.health_score);
+      const sorted = rawOverview.repos.filter((repo) => repo.health_score != null)
+        .sort((a, b) => a.health_score! - b.health_score!);
       const worst = sorted[0];
-      if (worst && worst.health_score < 80) {
+      if (worst && worst.health_score != null && worst.health_score < 80) {
         mostAtRiskRepo = {
           name: worst.name,
           repoId: worst.id,
@@ -234,7 +319,7 @@ export const DashboardOverviewProvider: React.FC<{ children: React.ReactNode }> 
             classes: 0,
             functions: 0,
             complexity: 0,
-            maintainability: r.health_score ? r.health_score * 10 : 850,
+            maintainability: null,
           },
           technologies: [],
           dependency_graph: null,
@@ -268,16 +353,16 @@ export const DashboardOverviewProvider: React.FC<{ children: React.ReactNode }> 
       analysisQueue,
       timelineEvents,
       technologies: rawOverview.technologies,
-      refreshOverview: fetchOverview,
+      refreshOverview,
     };
-  }, [rawOverview, loading, error, fetchOverview]);
+  }, [rawOverview, loading, error, refreshOverview]);
 
   return (
     <DashboardOverviewContext.Provider
       value={{
         ...overviewData,
         rawOverview,
-        refreshOverview: fetchOverview,
+        refreshOverview,
       }}
     >
       {children}

@@ -12,6 +12,7 @@ from __future__ import annotations
 from app.analyzers.models import RepositoryMetricsSnapshot
 from app.architecture.graph import ArchitectureGraph
 from app.architecture.models import ArchitectureScoreSnapshot
+from app.architecture.score_availability import score_inputs_available
 
 
 class ArchitectureScorer:
@@ -26,10 +27,13 @@ class ArchitectureScorer:
         *,
         graph: ArchitectureGraph,
         metrics: RepositoryMetricsSnapshot,
-    ) -> ArchitectureScoreSnapshot:
+    ) -> ArchitectureScoreSnapshot | None:
         """
         Calculate the architecture health score.
         """
+
+        if not score_inputs_available(metrics, graph.complete and graph.node_count > 0):
+            return None
 
         maintainability = self._maintainability_score(
             metrics.maintainability,

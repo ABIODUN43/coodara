@@ -13,10 +13,12 @@ export function useAnalysisPolling(
 ) {
   const [current, setCurrent] = useState<Analysis | null>(analysis);
   const startRef = useRef<number>(Date.now());
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
 
   useEffect(() => {
     setCurrent(analysis);
-    if (!analysis || !ACTIVE_STATUSES.has(analysis.status)) return;
+    if (!orgId || !repoId || !analysis || !ACTIVE_STATUSES.has(analysis.status)) return;
 
     startRef.current = Date.now();
     let cancelled = false;
@@ -38,7 +40,7 @@ export function useAnalysisPolling(
         if (ACTIVE_STATUSES.has(updated.status)) {
           timerId = setTimeout(poll, pollDelay);
         } else {
-          onSettled(updated);
+          onSettledRef.current(updated);
         }
       } catch {
         if (!cancelled) {
@@ -47,7 +49,7 @@ export function useAnalysisPolling(
       }
     }
 
-    // Immediate initial poll followed by 1s intervals
+    // Immediate initial poll followed by 1.5s/3s intervals
     poll();
 
     return () => {
@@ -55,7 +57,7 @@ export function useAnalysisPolling(
       if (timerId) clearTimeout(timerId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analysis?.id, analysis?.status]);
+  }, [orgId, repoId, analysis?.id, analysis?.status]);
 
   return current;
 }

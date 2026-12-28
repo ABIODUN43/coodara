@@ -23,6 +23,11 @@ class ReportMeta(BaseModel):
     branch: str | None = None
     analyzed_at: datetime | None = None
     analysis_job_id: int
+    analysis_result_id: int | None = None
+    architecture_snapshot_id: int | None = None
+    rule_configuration_version: str | None = None
+    evaluated_at: datetime | None = None
+    evaluation_context: str | None = None
     analyzer_version: str = "2.0.0"
     total_loc: int = 0
     total_files: int = 0
@@ -36,12 +41,12 @@ class ReportExecutiveSummary(BaseModel):
     detected_pattern: str
     pattern_category: str
     alignment_score: float = Field(ge=0.0, le=100.0)
-    health_score: float = Field(ge=0.0, le=100.0)
-    health_label: str  # "Healthy", "Warning", "Critical"
-    maintainability: float = Field(ge=0.0, le=100.0)
-    modularity: float = Field(ge=0.0, le=100.0)
-    coupling: float = Field(ge=0.0, le=100.0)
-    complexity: float = Field(ge=0.0, le=100.0)
+    health_score: float | None = Field(default=None, ge=0.0, le=100.0)
+    health_label: str | None = None
+    maintainability: float | None = Field(default=None, ge=0.0, le=100.0)
+    modularity: float | None = Field(default=None, ge=0.0, le=100.0)
+    coupling: float | None = Field(default=None, ge=0.0, le=100.0)
+    complexity: float | None = Field(default=None, ge=0.0, le=100.0)
     summary_text: str
     key_architecture_rules: list[str] = Field(default_factory=list)
     anti_patterns_detected: list[str] = Field(default_factory=list)
@@ -88,8 +93,9 @@ class ReportDependencyHotspot(BaseModel):
     source: str
     target: str
     kind: str
-    is_intentional: bool = True
-    boundary_status: str = "intentional"
+    is_intentional: bool | None = None
+    boundary_status: str | None = None
+    boundary_source: str | None = None
     rationale: str | None = None
 
 

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import type { Core } from "cytoscape";
 import { ArchitectureGraph, resolveSubsystemInfo } from "@/components/architecture/ArchitectureGraph";
+import { boundaryClassification } from "@/lib/architectureBoundary";
 import { getArchitecture } from "@/api/architecture";
 import type {
   ArchitectureGraph as ArchitectureGraphData,
@@ -75,6 +76,8 @@ export function ArchitectureWorkspace({
   const navigate = useNavigate();
   const [architectureData, setArchitectureData] = useState<ArchitectureResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [graphError, setGraphError] = useState(false);
+  const [graphRetry, setGraphRetry] = useState(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [filterView, setFilterView] = useState<FilterView>("all");
   const [viewLevel, setViewLevel] = useState<"subsystems" | "modules">("subsystems");
@@ -94,8 +97,8 @@ export function ArchitectureWorkspace({
   const cyRef = useRef<Core | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement>(null);
 
-  // In-memory cache to prevent duplicate fetches across repository toggles
-  const archCache = useRef<Map<number, ArchitectureResponse>>(new Map());
+  // In-memory cache keyed by org, repo, latest analysis id, and status
+  const archCache = useRef<Map<string, ArchitectureResponse>>(new Map());
 
   // Escape key and body scroll lock for Fullscreen mode
   useEffect(() => {
@@ -116,32 +119,45 @@ export function ArchitectureWorkspace({
   }, [isFullscreen]);
 
   useEffect(() => {
-    if (!activeRepo?.id || !organizationId) return;
+    setSelectedNodeId(null);
+    setHoveredNode(null);
+  }, [activeRepo?.id, organizationId]);
+
+  useEffect(() => {
+    setGraphError(false);
+    setLoading(false);
+    if (!activeRepo?.id || !organizationId) {
+      setArchitectureData(null);
+      return;
+    }
+
+    const cacheKey = `${organizationId}:${activeRepo.id}:${activeRepo.latest_analysis_id ?? "none"}:${activeRepo.latest_analysis_status ?? "none"}`;
 
     // Check in-memory cache first
-    if (archCache.current.has(activeRepo.id)) {
-      setArchitectureData(archCache.current.get(activeRepo.id)!);
+    if (archCache.current.has(cacheKey)) {
+      setArchitectureData(archCache.current.get(cacheKey)!);
       return;
     }
 
     // Only fetch if repo is analyzed or has latest analysis
-    if (!activeRepo.latest_analysis_status && activeRepo.health_score === 100 && activeRepo.loc === 0) {
+    if (!activeRepo.latest_analysis_id && activeRepo.latest_analysis_status !== "completed") {
       setArchitectureData(null);
       return;
     }
 
     let isMounted = true;
+    setArchitectureData(null);
     setLoading(true);
 
     getArchitecture(organizationId, activeRepo.id)
       .then((data) => {
         if (!isMounted) return;
-        archCache.current.set(activeRepo.id, data);
+        archCache.current.set(cacheKey, data);
         setArchitectureData(data);
       })
       .catch((err) => {
         console.warn("Could not fetch architecture for workspace:", err);
-        if (isMounted) setArchitectureData(null);
+        if (isMounted) { setArchitectureData(null); setGraphError(true); }
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -150,7 +166,7 @@ export function ArchitectureWorkspace({
     return () => {
       isMounted = false;
     };
-  }, [activeRepo?.id, organizationId]);
+  }, [activeRepo?.id, activeRepo?.latest_analysis_id, activeRepo?.latest_analysis_status, activeRepo?.health_score, activeRepo?.loc, organizationId, graphRetry]);
 
   // Derive filtered graph based on active filter view
   const displayGraph = useMemo<ArchitectureGraphData>(() => {
@@ -206,9 +222,10 @@ export function ArchitectureWorkspace({
     if (matchingMembers.length > 0) {
       const sample = matchingMembers[0];
       const info = resolveSubsystemInfo(sample.file_path || sample.id, sample.type);
-      const avgHealth = Math.round(
-        matchingMembers.reduce((acc, m) => acc + (m.health_score ?? 85), 0) / matchingMembers.length,
-      );
+      const scoredMembers = matchingMembers.filter((m) => m.health_score != null);
+      const avgHealth = scoredMembers.length === matchingMembers.length ? Math.round(
+        scoredMembers.reduce((acc, m) => acc + m.health_score!, 0) / scoredMembers.length,
+      ) : null;
       const totalIssues = matchingMembers.reduce((acc, m) => acc + (m.issue_count ?? 0), 0);
       return {
         id: info.id,
@@ -241,22 +258,24 @@ export function ArchitectureWorkspace({
     const { nodes, edges } = architectureData.graph;
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
 
-    if (viewLevel === "subsystems") {
+    if (viewLevel === "subsystems" && displayGraph.nodes.length > 14) {
       // Group connections by subsystem
       const outMap = new Map<string, { id: string; name: string; type: ArchitectureNodeType }>();
       const inMap = new Map<string, { id: string; name: string; type: ArchitectureNodeType }>();
       const violating: typeof edges = [];
 
       edges.forEach((e) => {
-        const srcSub = resolveSubsystemInfo(e.source).id;
-        const tgtSub = resolveSubsystemInfo(e.target).id;
+        const source = nodeMap.get(e.source);
+        const target = nodeMap.get(e.target);
+        const srcSub = resolveSubsystemInfo(source?.file_path || e.source, source?.type).id;
+        const tgtSub = resolveSubsystemInfo(target?.file_path || e.target, target?.type).id;
 
         if (srcSub === selectedNodeId && tgtSub !== selectedNodeId) {
           if (!outMap.has(tgtSub)) {
             const info = resolveSubsystemInfo(tgtSub);
             outMap.set(tgtSub, { id: info.id, name: info.name, type: info.type });
           }
-          if (e.boundary_status === "violates_boundary" || (!e.is_intentional && e.is_intentional !== undefined)) {
+          if (boundaryClassification(e) === "violation") {
             violating.push(e);
           }
         }
@@ -265,7 +284,7 @@ export function ArchitectureWorkspace({
             const info = resolveSubsystemInfo(srcSub);
             inMap.set(srcSub, { id: info.id, name: info.name, type: info.type });
           }
-          if (e.boundary_status === "violates_boundary" || (!e.is_intentional && e.is_intentional !== undefined)) {
+          if (boundaryClassification(e) === "violation") {
             violating.push(e);
           }
         }
@@ -303,7 +322,7 @@ export function ArchitectureWorkspace({
       const violating = edges.filter(
         (e) =>
           (e.source === selectedNodeId || e.target === selectedNodeId) &&
-          (e.boundary_status === "violates_boundary" || (!e.is_intentional && e.is_intentional !== undefined)),
+          boundaryClassification(e) === "violation",
       );
 
       return {
@@ -312,16 +331,16 @@ export function ArchitectureWorkspace({
         violatingEdgesForNode: violating,
       };
     }
-  }, [selectedNodeId, architectureData, viewLevel]);
+  }, [selectedNodeId, architectureData, viewLevel, displayGraph]);
 
   // Overall system overview statistics when no node is selected
   const systemStats = useMemo(() => {
     if (!architectureData?.graph) {
-      return { totalComponents: 0, totalDependencies: 0, healthScore: null, violationsCount: 0, topComponents: [] };
+      return { totalComponents: 0, totalDependencies: 0, healthScore: null, violationsCount: 0, unknownBoundaries: 0, topComponents: [] };
     }
     const { nodes, edges } = architectureData.graph;
     const violationsCount = edges.filter(
-      (e) => e.boundary_status === "violates_boundary" || (!e.is_intentional && e.is_intentional !== undefined),
+      (e) => boundaryClassification(e) === "violation",
     ).length;
 
     // Top connected components for one-click exploration
@@ -332,8 +351,9 @@ export function ArchitectureWorkspace({
     return {
       totalComponents: nodes.length,
       totalDependencies: edges.length,
-      healthScore: architectureData.summary?.health_score ?? 88,
+      healthScore: architectureData.summary?.health_score ?? null,
       violationsCount,
+      unknownBoundaries: edges.filter((edge) => !["intentional", "violation"].includes(boundaryClassification(edge))).length,
       topComponents: sorted.slice(0, 5),
     };
   }, [architectureData]);
@@ -454,7 +474,7 @@ export function ArchitectureWorkspace({
                 }`}
                 title="View high-level domain subsystems and cross-tier dependency contracts"
               >
-                🏛️ Subsystems
+                Subsystems
               </button>
               <button
                 type="button"
@@ -466,7 +486,7 @@ export function ArchitectureWorkspace({
                 }`}
                 title="View granular module imports and direct code dependencies"
               >
-                🔍 Modules ({architectureData?.graph?.nodes?.length ?? 0})
+                Modules ({architectureData?.graph?.nodes?.length ?? 0})
               </button>
             </div>
           </div>
@@ -726,6 +746,11 @@ export function ArchitectureWorkspace({
                 Parsing AST symbols, cross-file imports, and layer boundaries.
               </p>
             </div>
+          ) : graphError ? (
+            <div role="alert" className="flex min-h-64 flex-col items-center justify-center gap-3 p-6 text-sm text-[var(--cd-ink-soft)]">
+              <p>Architecture map could not be loaded.</p>
+              <Button variant="secondary" onClick={() => setGraphRetry((n) => n + 1)}>Retry</Button>
+            </div>
           ) : hasNodes ? (
             <ArchitectureGraph
               graph={displayGraph}
@@ -882,7 +907,7 @@ export function ArchitectureWorkspace({
                     Component Health
                   </div>
                   <div className="text-[14px] font-bold text-[var(--cd-good)] font-mono">
-                    {selectedNode.health_score ?? 85}%
+                    {selectedNode.health_score != null ? selectedNode.health_score + "%" : "Unavailable"}
                   </div>
                 </div>
                 <div>
@@ -891,12 +916,12 @@ export function ArchitectureWorkspace({
                   </div>
                   <div
                     className={`text-[14px] font-bold font-mono ${
-                      violatingEdgesForNode.length > 0 || (selectedNode.issue_count ?? 0) > 0
+                      violatingEdgesForNode.length > 0
                         ? "text-[var(--cd-risk)]"
                         : "text-[var(--cd-good)]"
                     }`}
                   >
-                    {violatingEdgesForNode.length || (selectedNode.issue_count ?? 0)}
+                    {violatingEdgesForNode.length}
                   </div>
                 </div>
               </div>
@@ -1054,7 +1079,7 @@ export function ArchitectureWorkspace({
                     System Health
                   </div>
                   <div className="text-[15px] font-bold text-[var(--cd-good)] font-mono">
-                    {systemStats.healthScore !== null ? `${systemStats.healthScore}%` : "88%"}
+                    {systemStats.healthScore !== null ? systemStats.healthScore + "%" : "Unavailable"}
                   </div>
                 </div>
                 <div>
@@ -1068,6 +1093,7 @@ export function ArchitectureWorkspace({
                   >
                     {systemStats.violationsCount}
                   </div>
+                  {systemStats.unknownBoundaries > 0 && <p className="text-xs text-[var(--cd-ink-soft)]">{systemStats.unknownBoundaries} boundaries unclassified</p>}
                 </div>
               </div>
 

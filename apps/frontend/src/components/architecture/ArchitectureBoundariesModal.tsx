@@ -252,10 +252,11 @@ export function ArchitectureBoundariesModal({
             {gateResult && (
               <span
                 className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
-                  gateResult.passed ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
+                  gateResult.status === "INDETERMINATE" ? "bg-amber-500/20 text-amber-300" :
+                    gateResult.passed ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
                 }`}
               >
-                {gateResult.passed ? "PASSED" : "FAILED"}
+                {gateResult.status}
               </span>
             )}
           </button>
@@ -642,20 +643,26 @@ export function ArchitectureBoundariesModal({
                   {/* Verdict Card */}
                   <div
                     className={`rounded-xl border p-5 flex items-center justify-between ${
-                      gateResult.passed
+                      gateResult.status === "INDETERMINATE"
+                        ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+                        : gateResult.passed
                         ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
                         : "border-rose-500/30 bg-rose-500/5 text-rose-700 dark:text-rose-300"
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      {gateResult.passed ? (
+                      {gateResult.status === "INDETERMINATE" ? (
+                        <AlertTriangle className="h-8 w-8 text-amber-500" />
+                      ) : gateResult.passed ? (
                         <CheckCircle2 className="h-8 w-8 text-emerald-500" />
                       ) : (
                         <XCircle className="h-8 w-8 text-rose-500" />
                       )}
                       <div>
                         <h4 className="text-[16px] font-bold">
-                          {gateResult.passed
+                          {gateResult.status === "INDETERMINATE"
+                            ? "Quality Gate Indeterminate: Evidence is incomplete"
+                            : gateResult.passed
                             ? "Quality Gate Passed: Safe to Merge"
                             : "Quality Gate Failed: Blocked by Architectural Violations"}
                         </h4>
@@ -666,7 +673,9 @@ export function ArchitectureBoundariesModal({
                     <div className="text-right">
                       <span
                         className={`rounded-full px-3 py-1 font-mono text-[12px] font-black tracking-wider uppercase border ${
-                          gateResult.passed
+                          gateResult.status === "INDETERMINATE"
+                            ? "border-amber-500/30 bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                            : gateResult.passed
                             ? "border-emerald-500/30 bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                             : "border-rose-500/30 bg-rose-500/20 text-rose-600 dark:text-rose-400"
                         }`}
@@ -683,7 +692,7 @@ export function ArchitectureBoundariesModal({
                         Architecture Score
                       </span>
                       <p className="text-[18px] font-bold font-mono text-[var(--cd-ink)]">
-                        {gateResult.health_score.toFixed(1)}%
+                        {gateResult.health_score == null ? "Unavailable" : `${gateResult.health_score.toFixed(1)}%`}
                       </p>
                     </div>
 

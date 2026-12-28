@@ -25,6 +25,7 @@ class RuleViolation:
     severity: str  # "critical", "warning", "info"
     rationale: str
     suggested_fix: str
+    boundary_source: str = "authoritative"
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +38,7 @@ class QualityGateResult:
     critical_violations_count: int
     warning_violations_count: int
     circular_dependencies_count: int
-    health_score: float
+    health_score: float | None
     summary: str
 
 
@@ -119,6 +120,7 @@ class ArchitectureRuleEngine:
                         if not is_interface:
                             violations.append(
                                 RuleViolation(
+                                    boundary_source="heuristic",
                                     rule_id=rule_id,
                                     rule_name=rule_name,
                                     source_component=source,
@@ -136,29 +138,34 @@ class ArchitectureRuleEngine:
         rules: Sequence[ArchitectureRule],
         edges: Sequence[dict[str, Any]],
         cycles_count: int,
-        health_score: float,
+        health_score: float | None,
         min_health_threshold: float = 70.0,
+        evidence_complete: bool = True,
     ) -> QualityGateResult:
         """
         Produce a strict Quality Gate verdict for merge readiness and CI/CD pipelines.
         """
         violations = self.evaluate_rules(rules, edges)
-        critical_count = sum(1 for v in violations if v.severity == "critical")
+        critical_count = sum(1 for v in violations if v.severity == "critical" and v.boundary_source == "authoritative")
         warning_count = sum(1 for v in violations if v.severity != "critical")
 
         # Failure conditions: Any critical violation, any circular dependency cycle, or score below threshold
         has_critical = critical_count > 0
         has_cycles = cycles_count > 0
-        score_failed = health_score < min_health_threshold
+        score_failed = health_score is None or health_score < min_health_threshold
 
-        passed = not (has_critical or has_cycles or score_failed)
+        passed = evidence_complete and not (has_critical or has_cycles or score_failed)
 
         failure_reasons: list[str] = []
+        if not evidence_complete:
+            failure_reasons.append("Complete current architecture evidence is unavailable")
         if has_critical:
             failure_reasons.append(f"{critical_count} critical boundary rule violation(s)")
         if has_cycles:
             failure_reasons.append(f"{cycles_count} circular dependency loop(s)")
-        if score_failed:
+        if health_score is None:
+            failure_reasons.append("Architecture health score is unavailable")
+        elif score_failed:
             failure_reasons.append(
                 f"Architecture health score {health_score:.1f}% is below threshold {min_health_threshold:.1f}%"
             )
@@ -173,11 +180,11 @@ class ArchitectureRuleEngine:
 
         return QualityGateResult(
             passed=passed,
-            status="PASSED" if passed else "FAILED",
+            status="INDETERMINATE" if not evidence_complete or health_score is None else "PASSED" if passed else "FAILED",
             violations=violations,
             critical_violations_count=critical_count,
             warning_violations_count=warning_count,
             circular_dependencies_count=cycles_count,
-            health_score=round(health_score, 1),
+            health_score=health_score,
             summary=summary,
         )

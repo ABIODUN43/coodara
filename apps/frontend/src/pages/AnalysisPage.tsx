@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   GitBranch as RepoIcon,
@@ -11,7 +11,6 @@ import {
   ChevronDown,
   ArrowRight,
   Layers,
-  FileCode,
 } from "lucide-react";
 
 import { getRepository } from "@/api/repositories";
@@ -22,7 +21,9 @@ import {
 } from "@/api/analyses";
 
 import { useAnalysisPolling } from "@/hooks/useAnalysisPolling";
+import { useDashboardOverviewContext } from "@/context/DashboardOverviewContext";
 import { useProject } from "@/context/ProjectContext";
+import { RepositoryTechnicalOverview } from "@/components/repositories/RepositoryTechnicalOverview";
 
 import type { Repository } from "@/types/repository";
 import type { Analysis, AnalysisResult } from "@/types/analysis";
@@ -118,7 +119,8 @@ export function AnalysisPage() {
     repoId?: string;
     id?: string;
   }>();
-  const { activeProject } = useProject();
+  const { activeProject, loading: orgsLoading } = useProject();
+  const { refreshOverview } = useDashboardOverviewContext();
 
   const safeOrgId = orgId || (activeProject?.id ? String(activeProject.id) : "");
   const safeRepoId = repoId || id || "";
@@ -128,6 +130,7 @@ export function AnalysisPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [history, setHistory] = useState<Analysis[]>([]);
+  const [historyError, setHistoryError] = useState(false);
   const [latest, setLatest] = useState<Analysis | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -135,9 +138,27 @@ export function AnalysisPage() {
   const [resultLoading, setResultLoading] = useState(false);
 
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const loadSeqRef = useRef(0);
+  const resultSeqRef = useRef(0);
+  const invalidateRequests = useCallback(() => {
+    ++loadSeqRef.current;
+    ++resultSeqRef.current;
+  }, []);
 
   async function loadAll() {
+    if (!safeOrgId && orgsLoading) {
+      return;
+    }
+
+    const seq = ++loadSeqRef.current;
+
     if (!safeOrgId || !safeRepoId) {
+      setRepo(null);
+      setHistory([]);
+      setLatest(null);
+      setSelectedId(null);
+      setResult(null);
       setLoadError("Invalid repository URL.");
       setLoading(false);
       return;
@@ -145,14 +166,31 @@ export function AnalysisPage() {
 
     setLoading(true);
     setLoadError(null);
+    setRepo(null);
+    setHistory([]);
+    setHistoryError(false);
+    setLatest(null);
+    setSelectedId(null);
+    setResult(null);
+    setResultLoading(false);
 
     try {
-      const [repoData, analysisList] = await Promise.all([
+      const [repositoryResult, analysisResult] = await Promise.allSettled([
         getRepository(safeOrgId, safeRepoId),
         listAnalyses(safeOrgId, safeRepoId, 1, 20),
       ]);
 
-      setRepo(repoData);
+      if (seq !== loadSeqRef.current) {
+        return;
+      }
+
+      if (repositoryResult.status === "rejected") throw repositoryResult.reason;
+      setRepo(repositoryResult.value);
+      if (analysisResult.status === "rejected") {
+        setHistoryError(true);
+        return;
+      }
+      const analysisList = analysisResult.value;
       setHistory(analysisList.items);
 
       const first = analysisList.items[0] ?? null;
@@ -164,6 +202,9 @@ export function AnalysisPage() {
         void loadResultFor(first);
       }
     } catch (err) {
+      if (seq !== loadSeqRef.current) {
+        return;
+      }
       console.error(
         "Failed to load repository/analysis:",
         err,
@@ -173,16 +214,19 @@ export function AnalysisPage() {
         "Couldn't load this repository's analysis data.",
       );
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
+    return invalidateRequests;
 
-    // loadAll intentionally depends on the route parameters.
+    // loadAll intentionally depends on the resolved organization and repository IDs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orgId, repoId]);
+  }, [safeOrgId, safeRepoId, orgsLoading]);
 
   /*
    * Real analysis polling from backend worker pipeline.
@@ -192,6 +236,7 @@ export function AnalysisPage() {
     safeRepoId,
     latest,
     (settled) => {
+      if (String(settled.repository_id) !== safeRepoId) return;
       setHistory((prev) => [
         settled,
         ...prev.filter((h) => h.id !== settled.id),
@@ -202,49 +247,59 @@ export function AnalysisPage() {
       if (settled.id === selectedId) {
         void loadResultFor(settled);
       }
+
+      void refreshOverview();
     },
   );
 
-  const effectiveLatest = polledLatest ?? latest;
+  const scopedPolled = polledLatest && String(polledLatest.repository_id) === safeRepoId ? polledLatest : null;
+  const effectiveLatest = scopedPolled ?? latest;
 
-  // Sync polled changes (progress, status) to history and results in real time
+  // Sync polled changes (progress, status) to history in real time
   useEffect(() => {
-    if (polledLatest) {
+    if (scopedPolled) {
       setHistory((prev) => {
-        const exists = prev.some((h) => h.id === polledLatest.id);
+        const exists = prev.some((h) => h.id === scopedPolled.id);
         if (!exists) {
-          return [polledLatest, ...prev];
+          return [scopedPolled, ...prev];
         }
-        return prev.map((h) => (h.id === polledLatest.id ? polledLatest : h));
+        return prev.map((h) => (h.id === scopedPolled.id ? scopedPolled : h));
       });
-      if (polledLatest.status === "completed" && (selectedId === null || selectedId === polledLatest.id)) {
-        void loadResultFor(polledLatest);
-      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [polledLatest?.id, polledLatest?.status, polledLatest?.progress]);
 
   async function loadResultFor(analysis: Analysis) {
+    const seq = ++resultSeqRef.current;
     if (analysis.status !== "completed") {
       setResult(null);
+      setResultLoading(false);
       return;
     }
 
-    if (!orgId || !repoId) {
+    if (!safeOrgId || !safeRepoId) {
       return;
     }
 
+    setResult(null);
     setResultLoading(true);
 
     try {
       const r = await getAnalysisResult(
-        orgId,
-        repoId,
+        safeOrgId,
+        safeRepoId,
         analysis.id,
       );
 
+      if (seq !== resultSeqRef.current) {
+        return;
+      }
+
       setResult(r);
     } catch (error) {
+      if (seq !== resultSeqRef.current) {
+        return;
+      }
       console.error(
         "Failed to load analysis result:",
         error,
@@ -252,7 +307,9 @@ export function AnalysisPage() {
 
       setResult(null);
     } finally {
-      setResultLoading(false);
+      if (seq === resultSeqRef.current) {
+        setResultLoading(false);
+      }
     }
   }
 
@@ -286,7 +343,8 @@ export function AnalysisPage() {
   }
 
   async function handleRun() {
-    if (!orgId || !repoId) {
+    if (starting) return;
+    if (!safeOrgId || !safeRepoId) {
       setConflictNotice(
         "Invalid repository. Please return to the repository list and try again.",
       );
@@ -295,12 +353,15 @@ export function AnalysisPage() {
     }
 
     setConflictNotice(null);
+    setStarting(true);
+    const seq = loadSeqRef.current;
 
     try {
       const created = await startAnalysis(
-        orgId,
-        repoId,
+        safeOrgId,
+        safeRepoId,
       );
+      if (seq !== loadSeqRef.current) return;
 
       setHistory((prev) => [
         created,
@@ -310,7 +371,9 @@ export function AnalysisPage() {
       setLatest(created);
       setSelectedId(created.id);
       setResult(null);
+      void refreshOverview();
     } catch (err: any) {
+      if (seq !== loadSeqRef.current) return;
       console.error(
         "Failed to start analysis:",
         err,
@@ -327,6 +390,8 @@ export function AnalysisPage() {
           "Couldn't start a new analysis. Try again.",
         );
       }
+    } finally {
+      setStarting(false);
     }
   }
 
@@ -335,7 +400,7 @@ export function AnalysisPage() {
       <div className="p-8 max-w-7xl mx-auto space-y-6">
         <div className="flex items-center gap-3 text-sm text-[var(--cd-ink-soft)]">
           <Link
-            to="/dashboard/repositories"
+            to="/repositories"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--cd-accent)] hover:underline"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -378,7 +443,7 @@ export function AnalysisPage() {
         </div>
 
         <Link
-          to="/dashboard/repositories"
+          to="/repositories"
           className="text-[12.5px] font-medium text-[var(--cd-accent)]"
         >
           ← Back to repositories
@@ -442,25 +507,12 @@ export function AnalysisPage() {
   return (
     <div className="px-4 pb-10 pt-4 sm:px-6">
       <Link
-        to={`/dashboard/organizations/${orgId}/repositories`}
+        to="/repositories"
         className="mb-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--cd-ink-soft)] hover:text-[var(--cd-accent)]"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        Repository
+        Repositories
       </Link>
-
-      <div className="mb-4 flex gap-1 border-b border-[var(--cd-border)]">
-        <span className="mr-[22px] cursor-default border-b-2 border-[var(--cd-accent)] px-1 pb-2.5 pt-2 text-[13px] font-semibold text-[var(--cd-ink)]">
-          Analysis
-        </span>
-
-        <Link
-          to={`/dashboard/organizations/${orgId}/repositories/${repoId}/architecture`}
-          className="mr-[22px] border-b-2 border-transparent px-1 pb-2.5 pt-2 text-[13px] font-medium text-[var(--cd-ink-faint)] hover:text-[var(--cd-ink)]"
-        >
-          Architecture
-        </Link>
-      </div>
 
       {/* Repository header */}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4 rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-5">
@@ -470,13 +522,21 @@ export function AnalysisPage() {
           </div>
 
           <div>
-            <div className="font-mono text-[18px] font-semibold tracking-tight text-[var(--cd-ink)]">
+            <p className="text-xs font-medium text-[var(--cd-ink-soft)]">
+              {String(activeProject?.id) === safeOrgId ? activeProject?.name : `Organization ${safeOrgId}`}
+            </p>
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--cd-ink)]">
               {repo.name}
-            </div>
+            </h1>
 
             <div className="font-mono text-[12px] text-[var(--cd-ink-faint)]">
               {repo.full_name}
             </div>
+            <p className="mt-1 text-xs text-[var(--cd-ink-soft)]">
+              {[repo.primary_language, repo.visibility, repo.default_branch].filter(Boolean).join(" · ")}
+            </p>
+            {repo.html_url && <a href={repo.html_url} target="_blank" rel="noreferrer"
+              className="mt-1 inline-block text-xs font-medium text-[var(--cd-accent)] hover:underline">View source repository ↗</a>}
 
             <div className="mt-2">
               <span
@@ -496,7 +556,7 @@ export function AnalysisPage() {
                   }}
                 />
 
-                {statusLabel(displayStatus)}
+                {historyError ? "Analysis unavailable" : statusLabel(displayStatus)}
               </span>
             </div>
           </div>
@@ -505,15 +565,15 @@ export function AnalysisPage() {
         <div className="flex flex-col items-start gap-1.5 sm:items-end">
           <button
             onClick={handleRun}
-            disabled={isActive}
+            disabled={isActive || starting || historyError}
             className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--cd-accent)] px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-[var(--cd-accent-hover)] disabled:cursor-not-allowed disabled:opacity-55"
           >
             <Play className="h-3.5 w-3.5" />
 
-            {runButtonLabel(displayStatus)}
+            {historyError ? "Analysis unavailable" : starting ? "Starting analysis…" : runButtonLabel(displayStatus)}
           </button>
 
-          {effectiveLatest?.completed_at && (
+          {effectiveLatest?.status === "completed" && effectiveLatest.completed_at && (
             <span className="text-[11.5px] text-[var(--cd-ink-faint)]">
               Last analyzed{" "}
               {formatDate(
@@ -524,6 +584,12 @@ export function AnalysisPage() {
         </div>
       </div>
 
+      <RepositoryTechnicalOverview orgId={safeOrgId} repoId={safeRepoId} repoName={repo.name} history={history} historyUnavailable={historyError} />
+
+      {historyError && <div role="alert" className="mb-4 rounded-lg border border-[var(--cd-border)] bg-[var(--cd-surface)] p-4 text-sm text-[var(--cd-ink-soft)]">
+        Analysis history is unavailable. <button type="button" className="text-[var(--cd-accent)] underline" onClick={() => void loadAll()}>Retry</button>
+      </div>}
+
       {conflictNotice && (
         <div className="mb-4 rounded-lg border border-[var(--cd-border)] bg-[var(--cd-accent-soft)] px-4 py-2.5 text-[12.5px] text-[var(--cd-accent)]">
           {conflictNotice}
@@ -531,7 +597,7 @@ export function AnalysisPage() {
       )}
 
       {/* No analysis */}
-      {displayStatus === "empty" && (
+      {displayStatus === "empty" && !historyError && (
         <div className="flex flex-col items-center rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] px-6 py-16 text-center">
           <div className="mb-3 text-[var(--cd-ink-faint)]">
             <svg
@@ -565,6 +631,7 @@ export function AnalysisPage() {
 
           <button
             onClick={handleRun}
+            disabled={starting}
             className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--cd-accent)] px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-[var(--cd-accent-hover)]"
           >
             <Play className="h-3.5 w-3.5" />
@@ -706,7 +773,7 @@ export function AnalysisPage() {
 
           {!resultLoading && !result && (
             <div className="mb-4 rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-6 text-center text-[13px] text-[var(--cd-ink-soft)]">
-              <p>Analysis completed. Telemetry snapshot recorded.</p>
+              <p>Analysis completed, but result details are unavailable.</p>
               <div className="mt-3">
                 <button
                   type="button"
@@ -730,18 +797,18 @@ export function AnalysisPage() {
 
                 <div className="grid grid-cols-2 gap-px overflow-hidden rounded-t-lg bg-[var(--cd-border)] sm:grid-cols-5">
                   {[
-                    ["Files", result.metrics?.files ?? 0],
+                    ["Files", result.metrics?.files ?? "Unavailable"],
                     [
                       "Lines",
-                      (result.metrics?.loc ?? 0).toLocaleString(),
+                      result.metrics?.loc != null ? result.metrics.loc.toLocaleString() : "Unavailable",
                     ],
                     [
                       "Classes",
-                      result.metrics?.classes ?? 0,
+                      result.metrics?.classes ?? "Unavailable",
                     ],
                     [
                       "Functions",
-                      result.metrics?.functions ?? 0,
+                      result.metrics?.functions ?? "Unavailable",
                     ],
                     [
                       "Complexity",
@@ -875,9 +942,9 @@ export function AnalysisPage() {
                     </div>
                   </div>
 
-                  {orgId && repoId && (
+                  {safeOrgId && safeRepoId && (
                     <Link
-                      to={`/dashboard/organizations/${orgId}/repositories/${repoId}/architecture?tab=map`}
+                      to={`/architecture?orgId=${safeOrgId}&repoId=${safeRepoId}&tab=map`}
                       className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--cd-accent)] px-3.5 py-1.5 text-[12px] font-semibold text-white shadow-xs hover:bg-[var(--cd-accent-hover)] transition-colors"
                     >
                       <Network className="h-3.5 w-3.5" />
@@ -895,7 +962,10 @@ export function AnalysisPage() {
                       try {
                         parsed = JSON.parse(raw || "{}");
                       } catch {
-                        parsed = {};
+                        return <p className="text-sm text-[var(--cd-ink-soft)]">Dependency graph data is unavailable.</p>;
+                      }
+                      if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+                        return <p className="text-sm text-[var(--cd-ink-soft)]">Dependency graph data is unavailable.</p>;
                       }
 
                       const totalNodes = parsed.nodes?.length ?? 0;
@@ -905,7 +975,7 @@ export function AnalysisPage() {
                       return (
                         <div className="space-y-4">
                           {/* Topology Metrics Cards */}
-                          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                          <div className="grid grid-cols-2 gap-3">
                             <div className="rounded-lg border border-[var(--cd-border-soft)] bg-[var(--cd-sunken)] p-3.5">
                               <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--cd-ink-faint)]">
                                 <Layers className="h-3.5 w-3.5 text-[var(--cd-accent)]" />
@@ -932,31 +1002,6 @@ export function AnalysisPage() {
                               </div>
                             </div>
 
-                            <div className="rounded-lg border border-[var(--cd-border-soft)] bg-[var(--cd-sunken)] p-3.5">
-                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--cd-ink-faint)]">
-                                <FileCode className="h-3.5 w-3.5 text-emerald-500" />
-                                <span>Analysis Engine</span>
-                              </div>
-                              <div className="mt-1 text-[13px] font-bold text-[var(--cd-ink)] truncate">
-                                AST Graph Parser
-                              </div>
-                              <div className="text-[10.5px] text-[var(--cd-ink-soft)]">
-                                Tree-sitter + Symbol trace
-                              </div>
-                            </div>
-
-                            <div className="rounded-lg border border-[var(--cd-border-soft)] bg-[var(--cd-sunken)] p-3.5">
-                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--cd-ink-faint)]">
-                                <Network className="h-3.5 w-3.5 text-blue-500" />
-                                <span>Architecture Snapshot</span>
-                              </div>
-                              <div className="mt-1 text-[13px] font-bold text-[var(--cd-good)] truncate">
-                                Synchronized
-                              </div>
-                              <div className="text-[10.5px] text-[var(--cd-ink-soft)]">
-                                Ready for blast simulation
-                              </div>
-                            </div>
                           </div>
 
                           {/* Sample Extracted AST Modules */}
@@ -975,7 +1020,7 @@ export function AnalysisPage() {
                                       {node.id || node.name || JSON.stringify(node)}
                                     </span>
                                     <span className="rounded bg-[var(--cd-sunken)] px-1.5 py-0.5 text-[10px] uppercase font-bold text-[var(--cd-ink-faint)]">
-                                      {node.type || "module"}
+                                      {node.type || "Unknown"}
                                     </span>
                                   </div>
                                 ))}
@@ -1048,7 +1093,7 @@ export function AnalysisPage() {
 
         {history.length === 0 ? (
           <div className="p-5 text-[12.5px] text-[var(--cd-ink-faint)]">
-            No analyses yet.
+            {historyError ? "Analysis history unavailable." : "No analyses yet."}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1074,9 +1119,6 @@ export function AnalysisPage() {
                 {history.map((h) => (
                   <tr
                     key={h.id}
-                    onClick={() =>
-                      handleSelectHistory(h.id)
-                    }
                     className={`cursor-pointer ${
                       h.id === selectedId
                         ? "bg-[var(--cd-accent-soft)]"
@@ -1084,7 +1126,10 @@ export function AnalysisPage() {
                     }`}
                   >
                     <td className="border-b border-[var(--cd-border-soft)] px-5 py-2.5 font-mono text-[12.5px] text-[var(--cd-ink)]">
-                      {formatDate(h.created_at)}
+                      <button type="button" onClick={() => void handleSelectHistory(h.id)}
+                        aria-pressed={h.id === selectedId} className="text-left text-[var(--cd-accent)] hover:underline">
+                        {formatDate(h.created_at)}
+                      </button>
                     </td>
 
                     <td className="border-b border-[var(--cd-border-soft)] px-5 py-2.5">

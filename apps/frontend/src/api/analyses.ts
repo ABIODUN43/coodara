@@ -13,9 +13,10 @@ export async function startAnalysis(orgId: string | number, repoId: string | num
 export async function getAnalysis(
   orgId: string | number,
   repoId: string | number,
-  analysisId: string | number
+  analysisId: string | number,
+  signal?: AbortSignal
 ): Promise<Analysis> {
-  const { data } = await api.get<Analysis>(`${base(orgId, repoId)}/${analysisId}`);
+  const { data } = await api.get<Analysis>(`${base(orgId, repoId)}/${analysisId}`, { signal });
   return data;
 }
 

@@ -26,7 +26,7 @@ class OverviewRepositoryItem(BaseModel):
     latest_analysis_id: int | None = None
     loc: int = 0
     files: int = 0
-    health_score: float = 100.0
+    health_score: float | None = None
 
 
 class OverviewIssueItem(BaseModel):
@@ -84,10 +84,10 @@ class OverviewTechnology(BaseModel):
 class HealthBreakdown(BaseModel):
     """Structural health sub-metrics."""
 
-    maintainability: float = 85.0
-    complexity: float = 80.0
-    coupling: float = 75.0
-    modularity: float = 85.0
+    maintainability: float | None = None
+    complexity: float | None = None
+    coupling: float | None = None
+    modularity: float | None = None
 
 
 class OrganizationOverviewResponse(BaseModel):
@@ -103,8 +103,8 @@ class OrganizationOverviewResponse(BaseModel):
     total_files: int = 0
     total_classes: int = 0
     total_functions: int = 0
-    health_score: float = 100.0
-    health_label: Literal["Healthy", "Watch", "At risk"] = "Healthy"
+    health_score: float | None = None
+    health_label: Literal["Healthy", "Watch", "At risk"] | None = None
     risk_level: Literal["Low", "Medium", "High"] = "Low"
     critical_findings_count: int = 0
     warning_findings_count: int = 0

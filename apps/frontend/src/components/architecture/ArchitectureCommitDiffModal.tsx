@@ -409,7 +409,7 @@ export function ArchitectureCommitDiffModal({
                       <div
                         key={idx}
                         className={`rounded-xl border p-4 space-y-2 ${
-                          !edge.is_intentional
+                          edge.boundary_source === "heuristic" ? "border-slate-500/30 bg-slate-500/5" : !edge.is_intentional
                             ? "border-rose-500/30 bg-rose-500/5"
                             : edge.change_type === "removed"
                             ? "border-slate-500/30 bg-slate-500/5"
@@ -428,7 +428,9 @@ export function ArchitectureCommitDiffModal({
                           </div>
 
                           <div className="flex items-center gap-2">
-                            {edge.is_intentional ? (
+                            {edge.boundary_source === "heuristic" ? (
+                              <span className="text-xs text-[var(--cd-ink-soft)]">Inferred · {edge.boundary_status}</span>
+                            ) : edge.is_intentional ? (
                               <span className="flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                                 <ShieldCheck className="h-3.5 w-3.5" />
                                 <span>This dependency is intentional</span>

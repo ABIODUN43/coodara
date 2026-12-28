@@ -9,7 +9,7 @@ export interface OverviewRepositoryItem {
   latest_analysis_id: number | null;
   loc: number;
   files: number;
-  health_score: number;
+  health_score: number | null;
 }
 
 export interface OverviewIssueItem {
@@ -53,10 +53,10 @@ export interface OverviewTechnology {
 }
 
 export interface HealthBreakdown {
-  maintainability: number;
-  complexity: number;
-  coupling: number;
-  modularity: number;
+  maintainability: number | null;
+  complexity: number | null;
+  coupling: number | null;
+  modularity: number | null;
 }
 
 export interface OrganizationOverviewResponse {
@@ -67,8 +67,8 @@ export interface OrganizationOverviewResponse {
   total_files: number;
   total_classes: number;
   total_functions: number;
-  health_score: number;
-  health_label: "Healthy" | "Watch" | "At risk";
+  health_score: number | null;
+  health_label: "Healthy" | "Watch" | "At risk" | null;
   risk_level: "Low" | "Medium" | "High";
   critical_findings_count: number;
   warning_findings_count: number;

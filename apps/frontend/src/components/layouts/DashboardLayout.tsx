@@ -14,13 +14,21 @@ import { DashboardOverviewProvider } from "@/context/DashboardOverviewContext";
 export function DashboardLayout() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
-    return localStorage.getItem("coodara_sidebar_collapsed") === "true";
+    try {
+      return localStorage.getItem("coodara_sidebar_collapsed") === "true";
+    } catch {
+      return false;
+    }
   });
 
   const toggleSidebarCollapse = () => {
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
-      localStorage.setItem("coodara_sidebar_collapsed", String(next));
+      try {
+        localStorage.setItem("coodara_sidebar_collapsed", String(next));
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
       return next;
     });
   };
@@ -30,6 +38,13 @@ export function DashboardLayout() {
       <DashboardActionProvider>
         <DashboardOverviewProvider>
           <div className="flex min-h-screen bg-[var(--cd-bg)] text-[var(--cd-ink)] font-sans antialiased selection:bg-[var(--cd-accent-soft)] selection:text-[var(--cd-accent)]">
+            <a
+              href="#main-content"
+              className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-[6px] focus:border focus:border-[var(--cd-accent)] focus:bg-[var(--cd-surface-elevated)] focus:px-3 focus:py-1.5 focus:text-[12px] focus:font-medium focus:text-[var(--cd-ink)] focus:shadow-[var(--cd-shadow-md)] focus:outline-none"
+            >
+              Skip to main content
+            </a>
+
             <Sidebar
               isMobileOpen={isMobileSidebarOpen}
               onClose={() => setIsMobileSidebarOpen(false)}
@@ -37,10 +52,10 @@ export function DashboardLayout() {
               onToggleCollapse={toggleSidebarCollapse}
             />
 
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 flex-1 flex-col bg-[var(--cd-bg)]">
               <TopNavbar onOpenSidebar={() => setIsMobileSidebarOpen(true)} />
 
-              <main className="flex-1 overflow-y-auto">
+              <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto outline-none">
                 <Suspense fallback={<RouteLoadingFallback />}>
                   <Outlet />
                 </Suspense>

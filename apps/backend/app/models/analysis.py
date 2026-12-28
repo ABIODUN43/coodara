@@ -85,6 +85,10 @@ class AnalysisJob(Base):
         index=True,
     )
 
+    architecture_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+
     progress: Mapped[int] = mapped_column(
         Integer,
         nullable=False,

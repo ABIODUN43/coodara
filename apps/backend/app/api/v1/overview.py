@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import OrganizationMemberDependency
 from app.db.session import get_db
+from app.architecture.score_availability import score_inputs_available, stored_graph_is_complete
 from app.models.analysis import AnalysisJob, AnalysisResult, AnalysisStatus, DetectedTechnology, RepositoryMetrics
 from app.models.architecture import (
     ArchitectureIssue,
@@ -41,6 +42,24 @@ router = APIRouter(
     prefix="/organizations/{organization_id}/overview",
     tags=["Overview"],
 )
+
+
+def summarize_health(
+    scores: list[float | None], components: list[HealthBreakdown] | None = None,
+) -> tuple[float | None, str | None, HealthBreakdown]:
+    """Aggregate only complete sets of measured scores, independently per component."""
+    if not scores or any(score is None for score in scores):
+        return None, None, HealthBreakdown()
+    available = [score for score in scores if score is not None]
+    average = sum(available) / len(available)
+    label = "Healthy" if average >= 80 else "Watch" if average >= 60 else "At risk"
+    fields = {}
+    for field in HealthBreakdown.model_fields:
+        values = [getattr(component, field) for component in components or []]
+        fields[field] = (sum(values) / len(values)
+                         if len(values) == len(scores) and values and all(v is not None for v in values)
+                         else None)
+    return average, label, HealthBreakdown(**fields)
 
 
 @router.get(
@@ -76,8 +95,8 @@ async def get_organization_overview(
             total_files=0,
             total_classes=0,
             total_functions=0,
-            health_score=100.0,
-            health_label="Healthy",
+            health_score=None,
+            health_label=None,
             risk_level="Low",
         )
 
@@ -151,7 +170,20 @@ async def get_organization_overview(
         if snap.repository_id not in latest_snapshot_by_repo:
             latest_snapshot_by_repo[snap.repository_id] = snap
 
+    graph_rows = await db.execute(select(ArchitectureSnapshot.id, ArchitectureSnapshot.graph).where(
+        ArchitectureSnapshot.id.in_([s.id for s in latest_snapshot_by_repo.values()])))
+    complete_graphs = {sid for sid, graph in graph_rows.all() if stored_graph_is_complete(graph)}
     snapshot_ids = [s.id for s in latest_snapshot_by_repo.values()]
+    # A stored score can have been computed with defaulted metric inputs.
+    # Check the analysis result belonging to each snapshot, including older ones.
+    snapshot_result_ids = {s.analysis_result_id for s in latest_snapshot_by_repo.values()}
+    missing_metric_ids = snapshot_result_ids - metrics_by_result.keys()
+    if missing_metric_ids:
+        metrics_stmt = select(RepositoryMetrics).where(
+            RepositoryMetrics.analysis_result_id.in_(missing_metric_ids)
+        )
+        for metric in (await db.execute(metrics_stmt)).scalars().all():
+            metrics_by_result[metric.analysis_result_id] = metric
     scores_by_snapshot: dict[int, ArchitectureScore] = {}
     issues_by_snapshot: dict[int, list[ArchitectureIssue]] = {}
     recs_by_snapshot: dict[int, list[ArchitectureRecommendation]] = {}
@@ -207,7 +239,8 @@ async def get_organization_overview(
     total_classes = 0
     total_functions = 0
     analyzed_count = 0
-    total_score_sum = 0.0
+    completed_scores: list[float | None] = []
+    completed_components: list[HealthBreakdown] = []
     latest_snapshot_iso = None
 
     critical_count = 0
@@ -230,13 +263,16 @@ async def get_organization_overview(
         res = results_by_job.get(comp_job.id) if comp_job else None
         m = metrics_by_result.get(res.id) if res else None
         snap = latest_snapshot_by_repo.get(repo.id)
+        if not res or not snap or snap.analysis_result_id != res.id:
+            snap = None
         score_obj = scores_by_snapshot.get(snap.id) if snap else None
 
         loc = m.loc if m else 0
         files = m.files if m else 0
         classes = m.classes if m else 0
         functions = m.functions if m else 0
-        h_score = score_obj.score if score_obj else 100.0
+        score_metrics = metrics_by_result.get(snap.analysis_result_id) if snap else None
+        h_score = score_obj.score if score_obj and score_inputs_available(score_metrics, snap.id in complete_graphs if snap else False) else None
 
         if comp_job is not None:
             analyzed_count += 1
@@ -244,7 +280,13 @@ async def get_organization_overview(
             total_files += files
             total_classes += classes
             total_functions += functions
-            total_score_sum += h_score
+            completed_scores.append(h_score)
+            completed_components.append(HealthBreakdown(
+                maintainability=score_obj.maintainability if h_score is not None else None,
+                complexity=score_obj.complexity if h_score is not None else None,
+                coupling=score_obj.coupling if h_score is not None else None,
+                modularity=score_obj.cohesion if h_score is not None else None,
+            ))
 
             if comp_job.completed_at:
                 iso = comp_job.completed_at.isoformat()
@@ -268,7 +310,7 @@ async def get_organization_overview(
                 latest_analysis_id=lat_job.id if lat_job else None,
                 loc=loc,
                 files=files,
-                health_score=round(h_score, 1),
+                health_score=h_score,
             )
         )
 
@@ -305,14 +347,9 @@ async def get_organization_overview(
                     )
                 )
 
-    avg_health_score = round(total_score_sum / analyzed_count, 1) if analyzed_count > 0 else 100.0
-
-    if avg_health_score >= 80.0:
-        health_label = "Healthy"
-    elif avg_health_score >= 60.0:
-        health_label = "Watch"
-    else:
-        health_label = "At risk"
+    avg_health_score, health_label, health_breakdown = summarize_health(
+        completed_scores, completed_components,
+    )
 
     if critical_count > 3:
         risk_level = "High"
@@ -369,12 +406,7 @@ async def get_organization_overview(
         critical_findings_count=critical_count,
         warning_findings_count=warning_count,
         last_snapshot_iso=latest_snapshot_iso,
-        health_breakdown=HealthBreakdown(
-            maintainability=min(100.0, avg_health_score * 0.95),
-            complexity=max(40.0, 100.0 - (total_classes / 500.0)),
-            coupling=max(50.0, avg_health_score * 0.85),
-            modularity=min(95.0, avg_health_score),
-        ),
+        health_breakdown=health_breakdown,
         repos=overview_repos,
         all_issues=all_overview_issues,
         all_recommendations=all_overview_recs,

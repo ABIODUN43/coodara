@@ -18,17 +18,19 @@
   --color-text-secondary: var(--cd-ink-soft);
   --color-text-muted: var(--cd-ink-faint);
 
-  /* Semantic Status */
+  /* Semantic Status & Provenance */
   --color-success: var(--cd-good);
   --color-success-bg: var(--cd-good-bg);
   --color-warning: var(--cd-warn);
   --color-warning-bg: var(--cd-warn-bg);
   --color-danger: var(--cd-risk);
   --color-danger-bg: var(--cd-risk-bg);
+  --color-info: var(--cd-info);
+  --color-info-bg: var(--cd-info-bg);
   --color-ai: var(--cd-ai);
   --color-ai-bg: var(--cd-ai-bg);
 
-  /* Radius Scale: 6px controls, 8px inputs/buttons, 12px cards, 16px workspace panels */
+  /* Radius Scale: 4px micro, 6px controls/buttons/inputs, 8px cards, 12px modals/drawers */
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -37,5 +39,5 @@
   --radius-full: 9999px;
 
   /* Container */
-  --container-width: 1400px;
+  --container-width: 1440px;
 }

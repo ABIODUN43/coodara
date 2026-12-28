@@ -19,6 +19,7 @@ from app.architecture.models import ArchitectureSnapshot
 def _analysis_snapshot() -> AnalysisSnapshot:
     graph = {
         "version": 1,
+        "completeness": {"complete": True, "node_count": 2, "edge_count": 1},
         "nodes": [
             {
                 "id": "app/main.py",

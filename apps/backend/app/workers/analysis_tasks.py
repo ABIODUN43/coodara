@@ -26,6 +26,7 @@ from app.analysis.execution import (
 from app.analysis.factory import create_analysis_execution_service
 from app.analysis.workspace import RepositoryCloneError
 from app.analyzers.exceptions import AnalyzerExecutionError
+from app.architecture.report_readiness import set_report_state
 from app.db.engine import engine
 from app.db.session import SessionLocal
 from app.models.analysis import AnalysisJob, AnalysisStatus
@@ -125,6 +126,37 @@ async def _persist_failed_state(
 
 
 
+
+async def _generate_architecture_with_retries(db, *, organization_id: int, repository_id: int, analysis_id: int, attempts: int = 3) -> bool:
+    """Persist readiness around idempotent snapshot generation and bounded retries."""
+    error = None
+    for attempt in range(attempts):
+        try:
+            await set_report_state(db, analysis_id, "pending")
+            await db.commit()
+            await ArchitectureService(db).generate_architecture(
+                organization_id=organization_id,
+                repository_id=repository_id,
+                analysis_id=analysis_id,
+            )
+            await set_report_state(db, analysis_id, "ready")
+            await db.commit()
+            return True
+        except ArchitectureAlreadyExistsError:
+            await set_report_state(db, analysis_id, "ready")
+            await db.commit()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            error = exc
+            await db.rollback()
+            if attempt + 1 < attempts:
+                await asyncio.sleep(2 ** attempt)
+    await set_report_state(db, analysis_id, "failed")
+    await db.commit()
+    logger.warning("Architecture generation failed for analysis_id=%d after retries: %s", analysis_id, error)
+    return False
+
+
 async def _run_analysis_async(
     analysis_id: int,
     task_instance: Any | None = None,
@@ -134,6 +166,7 @@ async def _run_analysis_async(
     """
     logger.info("Worker received analysis task for analysis_id=%d", analysis_id)
 
+    resume_architecture = False
     async with SessionLocal() as db:
         analysis_repo = AnalysisRepository(db)
         job: AnalysisJob | None = await analysis_repo.get_by_id(analysis_id)
@@ -146,7 +179,10 @@ async def _run_analysis_async(
             }
 
         # Idempotency check: Do not re-execute already completed analyses
-        if job.status == AnalysisStatus.COMPLETED:
+        if job.status == AnalysisStatus.COMPLETED and job.architecture_status == "pending":
+            resume_architecture = True
+            logger.info("Resuming pending architecture generation for completed analysis_id=%d", analysis_id)
+        elif job.status == AnalysisStatus.COMPLETED:
             logger.info(
                 "Analysis job analysis_id=%d already COMPLETED. Skipping duplicate execution.",
                 analysis_id,
@@ -163,27 +199,29 @@ async def _run_analysis_async(
                 "analysis_id": analysis_id,
             }
 
-        # Transition to RUNNING
-        job.status = AnalysisStatus.RUNNING
-        job.progress = 10
-        job.started_at = datetime.now(timezone.utc)
-        job.error_message = None
-        await analysis_repo.update(job)
-        await db.commit()
-        logger.info(
-            "Analysis job analysis_id=%d transitioned to RUNNING (repository_id=%d)",
-            analysis_id,
-            job.repository_id,
-        )
+        if not resume_architecture:
+            # Transition to RUNNING
+            job.status = AnalysisStatus.RUNNING
+            job.progress = 10
+            job.started_at = datetime.now(timezone.utc)
+            job.error_message = None
+            await analysis_repo.update(job)
+            await db.commit()
+            logger.info(
+                "Analysis job analysis_id=%d transitioned to RUNNING (repository_id=%d)",
+                analysis_id,
+                job.repository_id,
+            )
 
     # Now execute analysis in a fresh execution session
     start_time = datetime.now(timezone.utc)
     try:
-        # Step 1: Run repository analysis
-        async with SessionLocal() as db:
-            execution_service: AnalysisExecutionService = create_analysis_execution_service(db)
-            await execution_service.execute(analysis_id=analysis_id)
-            await db.commit()
+        # Step 1: Run repository analysis unless recovering a completed job's pending architecture step.
+        if not resume_architecture:
+            async with SessionLocal() as db:
+                execution_service: AnalysisExecutionService = create_analysis_execution_service(db)
+                await execution_service.execute(analysis_id=analysis_id)
+                await db.commit()
 
         # Step 2: Generate Architecture Snapshot & Reconcile Architecture Memory
         try:
@@ -195,20 +233,11 @@ async def _run_analysis_async(
                 if job is not None:
                     repo = await repo_repo.get_by_id(job.repository_id)
                     if repo is not None and hasattr(repo, "organization_id"):
-                        # 2a. Generate architecture snapshot
-                        try:
-                            arch_service = ArchitectureService(db)
-                            await arch_service.generate_architecture(
-                                organization_id=repo.organization_id,
-                                repository_id=repo.id,
-                                analysis_id=analysis_id,
-                            )
-                            await db.commit()
-                            logger.info("Architecture snapshot generated for analysis_id=%d", analysis_id)
-                        except ArchitectureAlreadyExistsError:
-                            pass
-                        except Exception as arch_exc:  # noqa: BLE001
-                            logger.warning("Architecture generation failed for analysis_id=%d: %s", analysis_id, arch_exc)
+                        # 2a. Generate architecture snapshot and persist readiness independently of graph JSON.
+                        await _generate_architecture_with_retries(
+                            db, organization_id=repo.organization_id,
+                            repository_id=repo.id, analysis_id=analysis_id,
+                        )
 
                         # 2b. Reconcile Architecture Memory & Events
                         try:

@@ -28,7 +28,7 @@ export interface AnalysisMetrics {
   classes: number;
   functions: number;
   complexity: number;
-  maintainability: number;
+  maintainability: number | null;
 }
 
 export interface AnalysisTechnology {

@@ -17,6 +17,10 @@ export type ArchitectureNodeType =
 
 export interface ArchitectureSummary {
   health_score: number | null;
+  maintainability?: number | null;
+  coupling?: number | null;
+  cohesion?: number | null;
+  complexity?: number | null;
   components: number;
   dependencies: number;
   issues: number;
@@ -49,8 +53,9 @@ export interface ArchitectureEdge {
   target: string;
   type: "dependency";
   label?: string | null;
-  is_intentional?: boolean;
-  boundary_status?: "intentional" | "violates_boundary" | "untracked";
+  is_intentional?: boolean | null;
+  boundary_status?: string | null;
+  boundary_source?: "authoritative" | "heuristic" | null;
   rationale?: string | null;
   source_subsystem?: string | null;
   target_subsystem?: string | null;
@@ -435,6 +440,7 @@ export interface ArchitectureEdgeDiffItem {
   change_type: "added_intentional" | "added_violation" | "removed" | "modified";
   is_intentional: boolean;
   boundary_status: "intentional" | "violates_boundary";
+  boundary_source?: string | null;
   rationale: string;
 }
 
@@ -644,16 +650,24 @@ export interface ArchitectureQualityGateViolation {
   severity: string;
   rationale: string;
   suggested_fix: string;
+  boundary_source?: "authoritative" | "heuristic";
 }
 
 export interface ArchitectureQualityGateResponse {
   passed: boolean;
-  status: string;
+  status: "PASSED" | "FAILED" | "INDETERMINATE";
+  evidence_complete: boolean;
+  snapshot_id: number | null;
+  analysis_result_id: number | null;
+  source_edge_count: number | null;
+  evaluated_edge_count: number;
+  rule_configuration_version: string | null;
+  evaluated_at: string | null;
   violations: ArchitectureQualityGateViolation[];
   critical_violations_count: number;
   warning_violations_count: number;
   circular_dependencies_count: number;
-  health_score: number;
+  health_score: number | null;
   summary: string;
 }
 
@@ -681,12 +695,12 @@ export interface ReportExecutiveSummary {
   detected_pattern: string;
   pattern_category: string;
   alignment_score: number;
-  health_score: number;
-  health_label: string;
-  maintainability: number;
-  modularity: number;
-  coupling: number;
-  complexity: number;
+  health_score: number | null;
+  health_label: string | null;
+  maintainability: number | null;
+  modularity: number | null;
+  coupling: number | null;
+  complexity: number | null;
   summary_text: string;
   key_architecture_rules: string[];
   anti_patterns_detected: string[];
@@ -724,8 +738,9 @@ export interface ReportDependencyHotspot {
   source: string;
   target: string;
   kind: string;
-  is_intentional: boolean;
-  boundary_status: string;
+  is_intentional: boolean | null;
+  boundary_status: string | null;
+  boundary_source?: string | null;
   rationale?: string | null;
 }
 
@@ -784,4 +799,4 @@ export interface ArchitectureReportResponse {
   markdown_content: string;
 }
 
-
+

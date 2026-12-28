@@ -4,7 +4,7 @@ import type { DashboardOverviewData } from "@/hooks/useDashboardOverview";
 import type { MetricType } from "@/components/architecture/MetricEvidenceModal";
 
 interface ArchitectureHealthCardProps {
-  healthScore: number;
+  healthScore: number | null;
   healthBreakdown: DashboardOverviewData["healthBreakdown"];
   repoData: DashboardOverviewData["repoData"];
   analyzedReposCount: number;
@@ -22,47 +22,47 @@ export function ArchitectureHealthCard({
   const breakdownMetrics: Array<{
     type: MetricType;
     label: string;
-    value: number;
+    value: number | null;
     description: string;
   }> = [
     {
       type: "maintainability",
       label: "Maintainability",
-      value: Math.round(healthBreakdown.maintainability),
+      value: healthBreakdown.maintainability == null ? null : Math.round(healthBreakdown.maintainability),
       description: "Code health & AST cohesion",
     },
     {
       type: "modularity",
       label: "Modularity",
-      value: Math.round(healthBreakdown.modularity),
+      value: healthBreakdown.modularity == null ? null : Math.round(healthBreakdown.modularity),
       description: "Component boundary isolation",
     },
     {
       type: "coupling",
       label: "Coupling",
-      value: Math.round(healthBreakdown.coupling),
+      value: healthBreakdown.coupling == null ? null : Math.round(healthBreakdown.coupling),
       description: "Afferent/efferent dependencies",
     },
     {
       type: "complexity",
       label: "Complexity",
-      value: Math.round(healthBreakdown.complexity),
+      value: healthBreakdown.complexity == null ? null : Math.round(healthBreakdown.complexity),
       description: "Class & call graph cyclomatic depth",
     },
   ];
 
-  const hasTrend = analyzedReposCount > 0;
+  const hasTrend = analyzedReposCount > 0 && healthScore !== null;
 
   // Real history mapped from scanned repositories or single point
   const trendHistory = hasTrend
     ? [
         ...repoData
-          .filter((r) => r.result?.metrics?.maintainability !== undefined)
+          .filter((r) => r.result?.metrics?.maintainability != null)
           .map((r, idx) => ({
             i: idx,
-            v: Math.round((r.result?.metrics?.maintainability || 1000) / 10),
+            v: Math.round(r.result!.metrics!.maintainability! / 10),
           })),
-        { i: repoData.length, v: healthScore },
+        { i: repoData.length, v: healthScore! },
       ]
     : [];
 
@@ -93,7 +93,7 @@ export function ArchitectureHealthCard({
           </div>
           <div className="mt-0.5 flex items-baseline gap-2">
             <span className="text-3xl font-extrabold tracking-tight text-[var(--cd-ink)] font-mono">
-              {analyzedReposCount > 0 ? healthScore : "—"}
+              {healthScore ?? "Unavailable"}
             </span>
             <span className="text-xs text-[var(--cd-ink-faint)]">/ 100</span>
           </div>
@@ -127,7 +127,8 @@ export function ArchitectureHealthCard({
           <button
             key={item.label}
             type="button"
-            onClick={() => onInspectEvidence(item.type, `${item.value}%`, `${item.label} Score`)}
+            disabled={item.value == null}
+            onClick={() => item.value != null && onInspectEvidence(item.type, `${item.value}%`, `${item.label} Score`)}
             className="group flex w-full items-center justify-between rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-[var(--cd-sunken)]/60 cursor-pointer"
           >
             <div className="min-w-0">
@@ -141,12 +142,12 @@ export function ArchitectureHealthCard({
               <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--cd-sunken)]">
                 <div
                   className="h-full rounded-full bg-[var(--cd-accent)] transition-all duration-300"
-                  style={{ width: `${analyzedReposCount > 0 ? item.value : 0}%` }}
+                  style={{ width: `${item.value ?? 0}%` }}
                 />
               </div>
 
               <span className="w-10 text-right font-mono text-[12px] font-bold text-[var(--cd-ink)] group-hover:text-[var(--cd-accent)]">
-                {analyzedReposCount > 0 ? `${item.value}%` : "—"}
+                {item.value != null ? `${item.value}%` : "Unavailable"}
               </span>
             </div>
           </button>

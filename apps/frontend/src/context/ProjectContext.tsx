@@ -99,12 +99,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const hasAuthProvider = Boolean(auth);
   const authUserId = auth?.user?.id;
   const authLoading = auth?.loading ?? false;
   const isAuthenticated = auth ? auth.isAuthenticated : true;
 
   useEffect(() => {
-    if (auth && authLoading) {
+    if (hasAuthProvider && authLoading) {
       return;
     }
 
@@ -119,7 +120,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }
 
     void load();
-  }, [auth, authLoading, authUserId, isAuthenticated, load]);
+  }, [hasAuthProvider, authLoading, authUserId, isAuthenticated, load]);
 
   const setActiveProject = useCallback((org: Organization) => {
     if (org?.id !== undefined && org?.id !== null) {

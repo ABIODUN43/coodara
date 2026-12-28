@@ -21,8 +21,8 @@ export interface DashboardOverviewData {
   totalFiles: number;
   totalClasses: number;
   totalFunctions: number;
-  healthScore: number;
-  healthLabel: "Healthy" | "Watch" | "At risk";
+  healthScore: number | null;
+  healthLabel: "Healthy" | "Watch" | "At risk" | null;
   riskLevel: "Low" | "Medium" | "High";
   criticalFindingsCount: number;
   warningFindingsCount: number;
@@ -34,10 +34,10 @@ export interface DashboardOverviewData {
     severity: "good" | "warn" | "risk";
   } | null;
   healthBreakdown: {
-    maintainability: number;
-    complexity: number;
-    coupling: number;
-    modularity: number;
+    maintainability: number | null;
+    complexity: number | null;
+    coupling: number | null;
+    modularity: number | null;
   };
   allIssues: {
     repoName: string;

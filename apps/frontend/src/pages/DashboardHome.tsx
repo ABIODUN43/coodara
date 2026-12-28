@@ -1,31 +1,20 @@
-import { useState, useMemo, useEffect, lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useProject } from "@/context/ProjectContext";
 import { useDashboardActionContext } from "@/context/DashboardActionContext";
 import { useDashboardOverviewContext } from "@/context/DashboardOverviewContext";
 import { PageContainer } from "@/components/common/PageContainer";
-import { OverviewHeader } from "@/components/dashboard/OverviewHeader";
-import { SystemStateStrip } from "@/components/dashboard/SystemStateStrip";
 import { ArchitectureWorkspace } from "@/components/dashboard/ArchitectureWorkspace";
-import { RecentArchitectureChanges } from "@/components/dashboard/RecentArchitectureChanges";
-import { CoodaraFindingCard } from "@/components/dashboard/CoodaraFindingCard";
-import { ArchitectureRisksCard } from "@/components/dashboard/ArchitectureRisksCard";
-import { ArchitectureHealthCard } from "@/components/dashboard/ArchitectureHealthCard";
-import { ArchitecturalHotspotsCard } from "@/components/dashboard/ArchitecturalHotspotsCard";
-import { AnalysisStatusSurface } from "@/components/dashboard/AnalysisStatusSurface";
+import { WorkspaceOverviewSections } from "@/components/dashboard/WorkspaceOverviewSections";
 import { EmptyOverviewState } from "@/components/dashboard/EmptyOverviewState";
 import { EmptyOrganizationState } from "@/components/dashboard/EmptyOrganizationState";
-import {
-  MetricEvidenceModal,
-  type MetricEvidenceData,
-  type MetricType,
-} from "@/components/architecture/MetricEvidenceModal";
-import type { OverviewRepositoryItem } from "@/types/overview";
+import { ErrorBanner } from "@/components/ui/error-banner";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const ArchitectureIntelligenceModal = lazy(() =>
   import("@/components/architecture/ArchitectureIntelligenceModal").then((m) => ({
     default: m.ArchitectureIntelligenceModal,
-  }))
+  })),
 );
 
 export function DashboardHome() {
@@ -33,226 +22,82 @@ export function DashboardHome() {
   const dashboardData = useDashboardOverviewContext();
   const { openRepositoryImport } = useDashboardActionContext();
   const navigate = useNavigate();
-
-  const [selectedMetric, setSelectedMetric] = useState<MetricEvidenceData | null>(null);
-  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState<boolean>(false);
   const [selectedRepoId, setSelectedRepoId] = useState<number | null>(null);
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
 
   useEffect(() => {
     setSelectedRepoId(null);
   }, [activeProject?.id]);
 
-  // Normalize repositories list from rawOverview or fallback
-  const overviewRepos: OverviewRepositoryItem[] = useMemo(() => {
-    if (dashboardData.rawOverview?.repos && dashboardData.rawOverview.repos.length > 0) {
-      return dashboardData.rawOverview.repos;
+  // Refresh on return to the overview after an import or analysis.
+  useEffect(() => {
+    if (
+      activeProject?.id &&
+      dashboardData.rawOverview?.organization_id === activeProject.id
+    ) {
+      void dashboardData.refreshOverview();
     }
-    return (dashboardData.repos || []).map((r) => ({
-      id: r.id,
-      name: r.name,
-      full_name: r.full_name,
-      description: r.description,
-      default_branch: r.default_branch,
-      primary_language: r.primary_language,
-      latest_analysis_status: null,
-      latest_analysis_id: null,
-      loc: 0,
-      files: 0,
-      health_score: 100,
-    }));
-  }, [dashboardData.rawOverview?.repos, dashboardData.repos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProject?.id]);
 
-  // Primary active repository
+  const overview = dashboardData.rawOverview?.organization_id === activeProject?.id
+    ? dashboardData.rawOverview : null;
   const activeRepo = useMemo(() => {
-    if (selectedRepoId) {
-      const found = overviewRepos.find((r) => r.id === selectedRepoId);
-      if (found) return found;
-    }
-    if (dashboardData.mostAtRiskRepo) {
-      const atRisk = overviewRepos.find((r) => r.id === dashboardData.mostAtRiskRepo?.repoId);
-      if (atRisk) return atRisk;
-    }
-    return overviewRepos[0] || null;
-  }, [overviewRepos, selectedRepoId, dashboardData.mostAtRiskRepo]);
+    if (!overview) return null;
+    return overview.repos.find((repo) => repo.id === selectedRepoId) ??
+      overview.repos.find((repo) => repo.id === dashboardData.mostAtRiskRepo?.repoId) ??
+      overview.repos[0] ?? null;
+  }, [overview, selectedRepoId, dashboardData.mostAtRiskRepo?.repoId]);
 
-  // Loading technical experience
-  if (orgsLoading || dashboardData.loading) {
-    return (
-      <PageContainer variant="wide">
-        <div className="flex min-h-[480px] flex-col items-center justify-center gap-3 p-8 text-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[var(--cd-accent)] border-t-transparent" />
-          <p className="text-[13px] font-medium text-[var(--cd-ink)]">
-            Loading architecture intelligence...
-          </p>
-          <p className="text-[11.5px] text-[var(--cd-ink-faint)]">
-            Fetching consolidated repository telemetry and dependency graphs.
-          </p>
-        </div>
-      </PageContainer>
-    );
+  if (orgsLoading || (activeProject && dashboardData.loading && !overview)) {
+    return <PageContainer variant="wide"><div role="status" aria-label="Loading workspace overview" className="space-y-4"><Skeleton className="h-8 w-56" /><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[0, 1, 2, 3].map((n) => <Skeleton key={n} className="h-28" />)}</div><Skeleton className="h-48" /></div></PageContainer>;
   }
 
-  // Missing organization state
   if (!activeProject) {
+    return <PageContainer variant="wide"><EmptyOrganizationState message="No organization selected. Create or select an organization to get started." /></PageContainer>;
+  }
+
+  if (!overview) {
     return (
       <PageContainer variant="wide">
-        <EmptyOrganizationState
-          message="No organization selected. Create or select an organization to get started."
-        />
+        <ErrorBanner title="Workspace overview unavailable"
+          message={dashboardData.error || "The workspace overview could not be loaded."}
+          onRetry={() => void dashboardData.refreshOverview()} />
       </PageContainer>
     );
   }
-
-  const handleInspectEvidence = (
-    type: MetricType,
-    value: string | number,
-    statusLabel?: string,
-  ) => {
-    setSelectedMetric({
-      type,
-      value,
-      statusLabel,
-      repoName: activeRepo?.name || activeProject.name,
-      healthScore: dashboardData.healthScore,
-      maintainabilityScore: dashboardData.healthBreakdown.maintainability,
-      couplingScore: dashboardData.healthBreakdown.coupling,
-      modularityScore: dashboardData.healthBreakdown.modularity,
-      issues: dashboardData.allIssues?.map((i) => i.issue) || [],
-    });
-  };
-
-  const handleAnalyzeActiveRepo = () => {
-    if (activeRepo) {
-      navigate(`/repositories/${activeRepo.id}`);
-    } else {
-      openRepositoryImport();
-    }
-  };
-
-  const isCompletelyEmpty = dashboardData.totalRepos === 0 || overviewRepos.length === 0;
 
   return (
     <PageContainer variant="wide">
-      {/* 1. Refined Page Header & Context Strip */}
-      <OverviewHeader
-        organizationName={activeProject.name}
-        organizationId={activeProject.id}
-        primaryRepo={activeRepo}
-        analyzedReposCount={dashboardData.analyzedReposCount}
-        totalRepos={dashboardData.totalRepos}
-        lastSnapshotIso={dashboardData.lastSnapshotIso}
-        onOpenImport={openRepositoryImport}
-        onOpenIntelligenceModal={() => setIsCategoryModalOpen(true)}
-      />
+      {dashboardData.error && <ErrorBanner className="mb-4" title="Overview refresh failed"
+        message="Showing the last available workspace snapshot." onRetry={() => void dashboardData.refreshOverview()} />}
+      <WorkspaceOverviewSections overview={overview} organizationName={activeProject.name}
+        selectedRepo={activeRepo} onSelectRepo={(repo) => setSelectedRepoId(repo.id)}
+        onImport={openRepositoryImport} onAbout={() => setIsCategoryModalOpen(true)}
+        onRefresh={() => void dashboardData.refreshOverview()} />
 
-      {/* 2. Empty Onboarding State vs Full Command Center */}
-      {isCompletelyEmpty ? (
-        <EmptyOverviewState
-          onOpenImport={openRepositoryImport}
-          organizationName={activeProject.name}
-        />
-      ) : (
-        <>
-          {/* Active Analysis Status Surface (Rendered when jobs running) */}
-          <AnalysisStatusSurface
-            analysisQueue={dashboardData.analysisQueue}
-            organizationId={activeProject.id}
-            repos={dashboardData.repos}
-          />
-
-          {/* 3. System State Strip (Compact, non-oversized metric strip) */}
-          <SystemStateStrip
-            healthScore={dashboardData.healthScore}
-            healthLabel={dashboardData.healthLabel}
-            riskLevel={dashboardData.riskLevel}
-            criticalFindingsCount={dashboardData.criticalFindingsCount}
-            warningFindingsCount={dashboardData.warningFindingsCount}
-            totalLoc={dashboardData.totalLoc}
-            totalFiles={dashboardData.totalFiles}
-            totalClasses={dashboardData.totalClasses}
-            analyzedReposCount={dashboardData.analyzedReposCount}
-            totalRepos={dashboardData.totalRepos}
-            lastSnapshotIso={dashboardData.lastSnapshotIso}
-            onInspectEvidence={handleInspectEvidence}
-          />
-
-          {/* 4. ARCHITECTURE WORKSPACE — THE VISUAL CENTERPIECE */}
-          <ArchitectureWorkspace
-            organizationId={activeProject.id}
-            activeRepo={activeRepo}
-            repos={overviewRepos}
-            onSelectRepo={(r) => setSelectedRepoId(r.id)}
-            onAnalyze={handleAnalyzeActiveRepo}
-          />
-
-          {/* 5. What's Changing & Coodara Finding (2-Column Narrative Row) */}
-          <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <RecentArchitectureChanges
-              timelineEvents={dashboardData.timelineEvents}
-              recentActivities={dashboardData.recentActivities}
-              organizationId={activeProject.id}
-            />
-
-            <CoodaraFindingCard
-              issues={dashboardData.allIssues}
-              recommendations={dashboardData.allRecommendations}
-              organizationId={activeProject.id}
-            />
+      {overview.repos.length === 0 ? (
+        <EmptyOverviewState onOpenImport={openRepositoryImport} organizationName={activeProject.name} />
+      ) : activeRepo && (
+        <section id="architecture-map" className="mt-6 scroll-mt-4">
+          <div className="mb-3">
+            <h2 className="text-base font-semibold text-[var(--cd-ink)]">Architecture map</h2>
+            <p className="mt-1 text-sm text-[var(--cd-ink-soft)]">Explore dependencies for the selected repository.</p>
           </div>
-
-          {/* 6. Risks, Health Breakdown & Hotspots (3-Column Analytical Section) */}
-          <div className="mb-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            <ArchitectureRisksCard
-              issues={dashboardData.allIssues}
-              criticalCount={dashboardData.criticalFindingsCount}
-              warningCount={dashboardData.warningFindingsCount}
-              organizationId={activeProject.id}
-            />
-
-            <ArchitectureHealthCard
-              healthScore={dashboardData.healthScore}
-              healthBreakdown={dashboardData.healthBreakdown}
-              repoData={dashboardData.repoData}
-              analyzedReposCount={dashboardData.analyzedReposCount}
-              onInspectEvidence={handleInspectEvidence}
-            />
-
-            <ArchitecturalHotspotsCard
-              repoData={dashboardData.repoData}
-              organizationId={activeProject.id}
-            />
-          </div>
-        </>
+          <ArchitectureWorkspace organizationId={activeProject.id} activeRepo={activeRepo}
+            repos={overview.repos} onSelectRepo={(repo) => setSelectedRepoId(repo.id)}
+            onAnalyze={() => navigate("/repositories/" + activeRepo.id)} />
+        </section>
       )}
 
-      {/* Metric Evidence Modal */}
-      <MetricEvidenceModal
-        data={selectedMetric}
-        onClose={() => setSelectedMetric(null)}
-        onNavigateToStudio={() => {
-          if (activeProject && activeRepo) {
-            navigate(
-              `/dashboard/organizations/${activeProject.id}/repositories/${activeRepo.id}/architecture`,
-            );
-          }
-        }}
-      />
-
-      {/* Why Architecture Intelligence Modal */}
       {isCategoryModalOpen && (
         <Suspense fallback={null}>
-          <ArchitectureIntelligenceModal
-            isOpen={isCategoryModalOpen}
+          <ArchitectureIntelligenceModal isOpen={isCategoryModalOpen}
             onClose={() => setIsCategoryModalOpen(false)}
             onNavigateToStudio={() => {
               setIsCategoryModalOpen(false);
-              if (activeProject && activeRepo) {
-                navigate(
-                  `/architecture?repoId=${activeRepo.id}&tab=studio`,
-                );
-              }
-            }}
-          />
+              navigate(activeRepo ? "/architecture?repoId=" + activeRepo.id + "&tab=studio" : "/architecture");
+            }} />
         </Suspense>
       )}
     </PageContainer>

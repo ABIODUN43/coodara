@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef, useLayoutEffect, useCallback } from "react";
 import {
   FileText,
   Printer,
@@ -22,18 +22,29 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useDashboardOverview } from "@/hooks/useDashboardOverview";
+
+function formatOverviewScore(score: number | null) {
+  return score == null ? "Unavailable" : `${score}/100`;
+}
+
+function formatReportPercent(score: number | null) {
+  return score == null ? "Unavailable" : `${score}%`;
+}
 import { useProject } from "@/context/ProjectContext";
-import { startAnalysis, listAnalyses } from "@/api/analyses";
+import { startAnalysis, getAnalysis } from "@/api/analyses";
 import {
   fetchArchitectureReport,
   downloadArchitectureReportMarkdown,
 } from "@/api/architecture";
 import type { ArchitectureReportResponse } from "@/types/architecture";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 export function ReportsPage() {
   const { activeProject } = useProject();
   const data = useDashboardOverview();
+  const [searchParams] = useSearchParams();
+  const requestedRepo = Number(searchParams.get("repoId")) || null;
+  const appliedRequest = useRef<string | null>(null);
 
   // Mode switcher: "repository" (Canonical Architecture Report) or "portfolio" (Legacy Org Overview)
   const [reportMode, setReportMode] = useState<"repository" | "portfolio">("repository");
@@ -59,7 +70,9 @@ export function ReportsPage() {
 
   // Safe guarded data fallbacks
   const allIssues = useMemo(() => data.allIssues ?? [], [data.allIssues]);
-  const repos = useMemo(() => data.repos ?? [], [data.repos]);
+  const repos = useMemo(() => (data.repos ?? []).filter(
+    (repo) => String(repo.organization_id) === String(activeProject?.id)
+  ), [data.repos, activeProject?.id]);
   const repoData = useMemo(() => data.repoData ?? [], [data.repoData]);
   const technologies = useMemo(() => data.technologies ?? [], [data.technologies]);
 
@@ -108,100 +121,163 @@ export function ReportsPage() {
 
   // Set default repo selection when repos arrive
   useEffect(() => {
-    if (!selectedRepoId && repos.length > 0) {
-      setSelectedRepoId(repos[0].id);
+    if (data.loading) return;
+    const requestKey = `${activeProject?.id}:${requestedRepo}`;
+    if (requestedRepo && appliedRequest.current !== requestKey && repos.some((repo) => repo.id === requestedRepo)) {
+      appliedRequest.current = requestKey;
+      setSelectedRepoId(requestedRepo);
+    } else if (!repos.some((repo) => repo.id === selectedRepoId)) {
+      setSelectedRepoId(repos[0]?.id ?? null);
     }
-  }, [repos, selectedRepoId]);
+  }, [repos, selectedRepoId, requestedRepo, data.loading, activeProject?.id]);
 
-  // Fetch repository architecture report
+  const scopeKey = JSON.stringify([activeProject?.id, selectedRepoId, reportMode]);
+  const scope = useRef({ key: scopeKey, epoch: 0, active: true });
+  if (scope.current.key !== scopeKey) {
+    scope.current = { key: scopeKey, epoch: scope.current.epoch + 1, active: scope.current.active };
+  }
+  const epoch = scope.current.epoch;
+  const generation = useRef(0);
+  const reportFetchSequence = useRef(0);
+  const invalidateGeneration = useCallback(() => { generation.current++; }, []);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const polling = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    const currentScope = scope.current;
+    currentScope.active = true;
+    setRawReport(null);
+    setReportError(null);
+    setLoadingReport(false);
+    setIsAnalyzing(false);
+    setAnalysisProgress(0);
+    setAnalysisStatusText("");
+    return () => {
+      currentScope.active = false;
+      invalidateGeneration();
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+      polling.current?.abort();
+      polling.current = null;
+    };
+  }, [epoch, invalidateGeneration]);
+
+  // Fetch the current repository report independently of a generation request.
   useEffect(() => {
-    if (reportMode !== "repository" || !activeProject?.id || !selectedRepoId) return;
+    if (reportMode !== "repository" || !activeProject?.id || !selectedRepoId ||
+      !repos.some((repo) => repo.id === selectedRepoId)) return;
 
     let active = true;
+    const fetchGeneration = generation.current;
+    const sequence = ++reportFetchSequence.current;
+    const current = () => active && scope.current.active && scope.current.epoch === epoch && generation.current === fetchGeneration && reportFetchSequence.current === sequence;
     setLoadingReport(true);
     setReportError(null);
-
     fetchArchitectureReport(activeProject.id, selectedRepoId)
       .then((res) => {
-        if (active) {
+        if (current()) {
+          if (String(res.meta.repository_id) !== String(selectedRepoId) || String(res.meta.organization_id) !== String(activeProject.id))
+            throw new Error("Report identity does not match this repository.");
           setRawReport(res);
-          setLoadingReport(false);
         }
       })
       .catch((err) => {
-        if (active) {
+        if (current()) {
           setRawReport(null);
-          setReportError(
-            err?.response?.data?.detail ||
-              "No completed architecture report found for this repository. Please run an analysis first."
-          );
-          setLoadingReport(false);
+          const detail = err?.response?.data?.detail;
+          setReportError(typeof detail === "string" ? detail :
+            detail?.message || (err instanceof Error ? err.message : "Architecture report unavailable."));
         }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [reportMode, activeProject?.id, selectedRepoId]);
+      })
+      .finally(() => { if (current()) setLoadingReport(false); });
+    return () => { active = false; };
+  }, [reportMode, activeProject?.id, selectedRepoId, repos, epoch]);
 
   const handleAnalyzeAndGenerate = async () => {
-    if (!activeProject?.id || !selectedRepoId) return;
+    const orgId = activeProject?.id;
+    const repoId = selectedRepoId;
+    if (!orgId || !repoId || !repos.some((repo) => repo.id === repoId) || isAnalyzing) return;
+    const operation = ++generation.current;
+    ++reportFetchSequence.current;
+    setLoadingReport(false);
+    const current = () => scope.current.active && scope.current.epoch === epoch && generation.current === operation;
+    const controller = new AbortController();
+    polling.current = controller;
     setIsAnalyzing(true);
     setReportError(null);
-    setAnalysisProgress(10);
-    setAnalysisStatusText("Triggering repository analysis...");
-
-    try {
-      await startAnalysis(activeProject.id, selectedRepoId);
-
-      let attempts = 0;
-      const interval = setInterval(async () => {
-        attempts++;
-        try {
-          const listRes = await listAnalyses(activeProject.id, selectedRepoId, 1, 1);
-          const latest = listRes.items[0];
-          if (latest) {
-            setAnalysisProgress(latest.progress || 25);
-            setAnalysisStatusText(
-              latest.status === "running"
-                ? `Analyzing codebase (${latest.progress}%)...`
-                : latest.status === "completed"
-                ? "Analysis complete! Compiling full architecture report..."
-                : `Status: ${latest.status}`
-            );
-
-            if (latest.status === "completed") {
-              clearInterval(interval);
-              setIsAnalyzing(false);
-              setLoadingReport(true);
-              try {
-                const rep = await fetchArchitectureReport(activeProject.id, selectedRepoId);
-                setRawReport(rep);
-              } catch (repErr) {
-                setReportError(
-                  repErr instanceof Error ? repErr.message : "Failed to load generated report."
-                );
-              } finally {
-                setLoadingReport(false);
-              }
-              void data.refreshOverview();
-            } else if (latest.status === "failed") {
-              clearInterval(interval);
-              setIsAnalyzing(false);
-              setReportError(latest.error_message || "Analysis failed. Please check repository settings and retry.");
-            }
-          }
-        } catch {
-          if (attempts > 30) {
-            clearInterval(interval);
-            setIsAnalyzing(false);
-            setReportError("Analysis request timed out waiting for worker execution.");
-          }
-        }
-      }, 2000);
-    } catch (err: unknown) {
+    setAnalysisProgress(0);
+    setAnalysisStatusText("Triggering repository analysis…");
+    const finish = () => {
+      if (!current()) return;
       setIsAnalyzing(false);
+      polling.current = null;
+    };
+    try {
+      const job = await startAnalysis(orgId, repoId);
+      if (!current()) return;
+      if (!job.id || job.repository_id !== repoId) throw new Error("Analysis job identity is unavailable.");
+      let attempts = 0;
+      let reportAttempts = 0;
+      const poll = async () => {
+        if (!current()) return;
+        try {
+          const status = await getAnalysis(orgId, repoId, job.id, controller.signal);
+          if (!current()) return;
+          if (status.id !== job.id || status.repository_id !== repoId) {
+            throw new Error("Analysis job identity does not match this repository.");
+          }
+          setAnalysisProgress(status.progress ?? 0);
+          if (status.status === "completed") {
+            setAnalysisStatusText("Compiling architecture report…");
+            setLoadingReport(true);
+            let result: ArchitectureReportResponse;
+            try {
+              result = await fetchArchitectureReport(orgId, repoId, job.id);
+            } catch (err) {
+              if (!current()) return;
+              const response = (err as { response?: { status?: number } }).response;
+              if (response?.status === 409 && ++reportAttempts < 30) {
+                setAnalysisStatusText("Waiting for architecture snapshot…");
+                timer.current = setTimeout(poll, 2000);
+                return;
+              }
+              throw new Error(response?.status === 424 ? "Architecture snapshot generation failed." :
+                response?.status === 409 ? "Timed out waiting for the architecture snapshot." :
+                "Architecture report is unavailable.");
+            }
+            if (!current()) return;
+            if (String(result.meta.repository_id) !== String(repoId) ||
+              String(result.meta.organization_id) !== String(orgId) || result.meta.analysis_job_id !== job.id) {
+              throw new Error("The latest report belongs to a different analysis. Refresh the report.");
+            }
+            ++reportFetchSequence.current;
+            setRawReport(result);
+            setLoadingReport(false);
+            finish();
+            void data.refreshOverview();
+          } else if (status.status === "failed" || status.status === "cancelled") {
+            setReportError(status.status === "cancelled" ? "Analysis was cancelled." :
+              status.error_message || "Analysis failed. Please check repository settings and retry.");
+            finish();
+          } else if (["pending", "queued", "running"].includes(status.status)) {
+            setAnalysisStatusText(`Analysis ${status.status} (${status.progress ?? 0}%)…`);
+            if (++attempts >= 300) throw new Error("Timed out waiting for analysis completion.");
+            timer.current = setTimeout(poll, 2000);
+          } else {
+            throw new Error("Unrecognized analysis status.");
+          }
+        } catch (err) {
+          if (!current()) return;
+          setLoadingReport(false);
+          setReportError(err instanceof Error ? err.message : "Failed to retrieve analysis or report.");
+          finish();
+        }
+      };
+      timer.current = setTimeout(poll, 2000);
+    } catch (err) {
+      if (!current()) return;
       setReportError(err instanceof Error ? err.message : "Failed to initiate analysis.");
+      finish();
     }
   };
 
@@ -243,15 +319,15 @@ export function ReportsPage() {
     const md = `# Coodara Architecture Health Audit Report
 **Organization**: ${activeProject?.name ?? "Coodara Organization"}
 **Date**: ${reportDate}
-**Overall Architecture Score**: ${data.healthScore}/100 (${data.healthLabel})
+**Overall Architecture Score**: ${data.healthScore == null ? "Unavailable" : `${data.healthScore}/100 (${data.healthLabel ?? "Label unavailable"})`}
 **Monitored Repositories**: ${data.totalRepos} (${data.analyzedReposCount} analyzed)
 **Codebase Volume**: ${data.totalLoc.toLocaleString()} LOC | ${data.totalFiles} files | ${data.totalClasses} classes | ${data.totalFunctions} functions
 
 ## Structural Metrics
-- Maintainability Index: ${data.healthBreakdown.maintainability}/100
-- Complexity Score: ${data.healthBreakdown.complexity}/100
-- Coupling Factor: ${data.healthBreakdown.coupling}/100
-- Modularity Score: ${data.healthBreakdown.modularity}/100
+- Maintainability Index: ${formatOverviewScore(data.healthBreakdown.maintainability)}
+- Complexity Score: ${formatOverviewScore(data.healthBreakdown.complexity)}
+- Coupling Factor: ${formatOverviewScore(data.healthBreakdown.coupling)}
+- Modularity Score: ${formatOverviewScore(data.healthBreakdown.modularity)}
 
 ## Identified Risks (${allIssues.length} total)
 ${
@@ -480,9 +556,9 @@ Generated by Coodara Architecture Intelligence.`;
                     </span>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="text-3xl font-bold font-mono text-[var(--cd-ink)]">
-                        {report.executive_summary.health_score}
+                        {report.executive_summary.health_score ?? "Unavailable"}
                       </span>
-                      <span className="text-sm font-semibold text-[var(--cd-ink-faint)]">/100</span>
+                      {report.executive_summary.health_score != null && <span className="text-sm font-semibold text-[var(--cd-ink-faint)]">/100</span>}
                     </div>
                     <span
                       className={`mt-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase ${
@@ -491,7 +567,7 @@ Generated by Coodara Architecture Intelligence.`;
                           : "bg-[var(--cd-warn-soft)] text-[var(--cd-warn)]"
                       }`}
                     >
-                      {report.executive_summary.health_label}
+                      {report.executive_summary.health_label ?? "Score unavailable"}
                     </span>
                   </div>
                 </div>
@@ -592,48 +668,48 @@ Generated by Coodara Architecture Intelligence.`;
                     <div>
                       <div className="flex justify-between text-[11px] font-medium text-[var(--cd-ink-faint)] mb-1">
                         <span>Maintainability</span>
-                        <span className="font-mono">{report.executive_summary.maintainability}%</span>
+                        <span className="font-mono">{formatReportPercent(report.executive_summary.maintainability)}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-[var(--cd-surface)] overflow-hidden">
                         <div
                           className="h-full bg-[var(--cd-good)] rounded-full"
-                          style={{ width: `${Math.min(100, report.executive_summary.maintainability)}%` }}
+                          style={{ width: `${Math.min(100, report.executive_summary.maintainability ?? 0)}%` }}
                         />
                       </div>
                     </div>
                     <div>
                       <div className="flex justify-between text-[11px] font-medium text-[var(--cd-ink-faint)] mb-1">
                         <span>Modularity (Cohesion)</span>
-                        <span className="font-mono">{report.executive_summary.modularity}%</span>
+                        <span className="font-mono">{formatReportPercent(report.executive_summary.modularity)}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-[var(--cd-surface)] overflow-hidden">
                         <div
                           className="h-full bg-[var(--cd-accent)] rounded-full"
-                          style={{ width: `${Math.min(100, report.executive_summary.modularity)}%` }}
+                          style={{ width: `${Math.min(100, report.executive_summary.modularity ?? 0)}%` }}
                         />
                       </div>
                     </div>
                     <div>
                       <div className="flex justify-between text-[11px] font-medium text-[var(--cd-ink-faint)] mb-1">
                         <span>Coupling Factor</span>
-                        <span className="font-mono">{report.executive_summary.coupling}%</span>
+                        <span className="font-mono">{formatReportPercent(report.executive_summary.coupling)}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-[var(--cd-surface)] overflow-hidden">
                         <div
                           className="h-full bg-[var(--cd-warn)] rounded-full"
-                          style={{ width: `${Math.min(100, report.executive_summary.coupling)}%` }}
+                          style={{ width: `${Math.min(100, report.executive_summary.coupling ?? 0)}%` }}
                         />
                       </div>
                     </div>
                     <div>
                       <div className="flex justify-between text-[11px] font-medium text-[var(--cd-ink-faint)] mb-1">
                         <span>Complexity</span>
-                        <span className="font-mono">{report.executive_summary.complexity}%</span>
+                        <span className="font-mono">{formatReportPercent(report.executive_summary.complexity)}</span>
                       </div>
                       <div className="h-2 w-full rounded-full bg-[var(--cd-surface)] overflow-hidden">
                         <div
                           className="h-full bg-[var(--cd-ink-soft)] rounded-full"
-                          style={{ width: `${Math.min(100, report.executive_summary.complexity)}%` }}
+                          style={{ width: `${Math.min(100, report.executive_summary.complexity ?? 0)}%` }}
                         />
                       </div>
                     </div>
@@ -850,7 +926,7 @@ Generated by Coodara Architecture Intelligence.`;
                       <div
                         key={idx}
                         className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3 text-[12px] ${
-                          edge.boundary_status === "violates_boundary"
+                          edge.boundary_status === "violates_boundary" && edge.boundary_source === "authoritative"
                             ? "border-[var(--cd-warn-soft)] bg-[var(--cd-warn-soft)]/20"
                             : "border-[var(--cd-border)] bg-[var(--cd-sunken)]"
                         }`}
@@ -862,13 +938,15 @@ Generated by Coodara Architecture Intelligence.`;
                         </div>
 
                         <div className="flex items-center gap-2">
-                          {edge.boundary_status === "violates_boundary" ? (
+                          {edge.boundary_status === "violates_boundary" && edge.boundary_source === "authoritative" ? (
                             <span className="rounded bg-[var(--cd-warn)] text-white px-2 py-0.5 text-[10.5px] font-bold uppercase">
                               Boundary Violation
                             </span>
                           ) : (
-                            <span className="rounded bg-[var(--cd-good-soft)] text-[var(--cd-good)] px-2 py-0.5 text-[10.5px] font-bold uppercase">
-                              Intentional
+                            <span className="rounded bg-[var(--cd-sunken)] text-[var(--cd-ink-soft)] px-2 py-0.5 text-[10.5px] font-bold uppercase">
+                              {edge.boundary_source === "heuristic" ? `Inferred · ${edge.boundary_status || "unknown"}` :
+                                edge.boundary_status === "intentional" ? "Intentional" :
+                                edge.boundary_status === "untracked" ? "Untracked" : "Unknown"}
                             </span>
                           )}
                           {edge.rationale && (
@@ -1164,9 +1242,9 @@ Generated by Coodara Architecture Intelligence.`;
                 </div>
                 <div className="flex items-center gap-2 mt-1">
                   <span className="text-3xl font-bold font-mono text-[var(--cd-ink)]">
-                    {data.healthScore}
+                    {data.healthScore ?? "Unavailable"}
                   </span>
-                  <span className="text-sm font-semibold text-[var(--cd-ink-faint)]">/100</span>
+                  {data.healthScore != null && <span className="text-sm font-semibold text-[var(--cd-ink-faint)]">/100</span>}
                 </div>
                 <span
                   className={`mt-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide ${
@@ -1175,7 +1253,7 @@ Generated by Coodara Architecture Intelligence.`;
                       : "bg-[var(--cd-warn-soft)] text-[var(--cd-warn)]"
                   }`}
                 >
-                  {data.healthLabel}
+                  {data.healthLabel ?? "Score unavailable"}
                 </span>
               </div>
             </div>
@@ -1207,8 +1285,7 @@ Generated by Coodara Architecture Intelligence.`;
               <div className="rounded-xl bg-[var(--cd-sunken)] p-3.5">
                 <div className="text-[11px] font-medium text-[var(--cd-ink-faint)]">Maintainability</div>
                 <div className="mt-1 text-xl font-bold font-mono text-[var(--cd-good)]">
-                  {data.healthBreakdown.maintainability}{" "}
-                  <span className="text-xs font-normal text-[var(--cd-ink-faint)]">/100</span>
+                  {formatOverviewScore(data.healthBreakdown.maintainability)}
                 </div>
                 <div className="text-[10.5px] text-[var(--cd-ink-faint)]">
                   Halstead & Cyclomatic balance
@@ -1326,7 +1403,7 @@ Generated by Coodara Architecture Intelligence.`;
                     <p className="text-[12px] text-[var(--cd-ink-soft)]">
                       Current portfolio coupling is rated at{" "}
                       <strong className="text-[var(--cd-ink)]">
-                        {data.healthBreakdown.coupling}/100
+                        {formatOverviewScore(data.healthBreakdown.coupling)}
                       </strong>
                       . Higher coupling increases regression risk during refactoring passes.
                     </p>
@@ -1336,7 +1413,7 @@ Generated by Coodara Architecture Intelligence.`;
                     <p className="text-[12px] text-[var(--cd-ink-soft)]">
                       Cohesion index is evaluated at{" "}
                       <strong className="text-[var(--cd-ink)]">
-                        {data.healthBreakdown.modularity}/100
+                        {formatOverviewScore(data.healthBreakdown.modularity)}
                       </strong>
                       . Subsystems maintain clear boundaries without cyclic dependencies.
                     </p>

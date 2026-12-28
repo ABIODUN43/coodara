@@ -41,6 +41,11 @@ from __future__ import annotations
 import json
 from typing import Annotated
 
+from sqlalchemy import select
+from app.architecture.score_availability import score_inputs_available, stored_graph_is_complete
+from app.models.analysis import AnalysisJob, AnalysisResult, AnalysisStatus
+from app.models.analysis import RepositoryMetrics
+
 from app.api.dependencies import OrganizationMemberDependency
 from app.db.session import get_db
 from app.schemas.architecture import (
@@ -115,7 +120,9 @@ from app.architecture.classifier import ArchitectureClassifier
 from app.architecture.remediation import ArchitectureRemediationEngine
 from app.architecture.adr_scanner import ADRScanner
 from app.architecture.rule_engine import ArchitectureRuleEngine
+from app.architecture.boundary_evidence import apply_boundary_rules, rule_configuration_version
 from app.architecture.report_service import (
+    ReportNotReadyError,
     ArchitectureReportNotFoundError,
     ArchitectureReportService,
 )
@@ -334,128 +341,6 @@ def _parse_graph(
             "Stored architecture graph edges are invalid.",
         )
 
-    # For large repositories (> 40 nodes or > 80 edges), aggregate into macro-subsystems
-    # to deliver instantaneous rendering (< 50KB payload vs 50MB raw AST dump).
-    if len(raw_nodes) > 40 or len(raw_edges) > 80:
-        node_to_sub: dict[str, str] = {}
-        sub_groups: dict[str, dict] = {}
-
-        for n in raw_nodes:
-            if not isinstance(n, dict):
-                continue
-            nid = n.get("id")
-            if not isinstance(nid, str):
-                continue
-            ntype = n.get("type", "module")
-            sub_id, sub_name, comp_type, desc = _infer_subsystem_info(nid, ntype)
-            node_to_sub[nid] = sub_id
-
-            if sub_id not in sub_groups:
-                sub_groups[sub_id] = {
-                    "id": sub_id,
-                    "name": sub_name,
-                    "type": comp_type,
-                    "description": desc,
-                    "subsystem": sub_name,
-                    "count": 0,
-                    "technology": n.get("technology") or _infer_technology(nid),
-                    "in_edges": 0,
-                    "out_edges": 0,
-                }
-            sub_groups[sub_id]["count"] += 1
-
-        edge_set: set[tuple[str, str]] = set()
-        edges: list[ArchitectureGraphEdgeResponse] = []
-        sub_keys = list(sub_groups.keys())
-        target_sub_cache: dict[str, str | None] = {}
-
-        for e in raw_edges:
-            if not isinstance(e, dict):
-                continue
-            src = e.get("source")
-            tgt = e.get("target")
-            if not isinstance(src, str) or not isinstance(tgt, str):
-                continue
-            src_sub = node_to_sub.get(src)
-            if not src_sub:
-                continue
-
-            if tgt not in target_sub_cache:
-                resolved = node_to_sub.get(tgt)
-                if not resolved:
-                    tgt_lower = tgt.lower()
-                    for k in sub_keys:
-                        if k in tgt_lower:
-                            resolved = k
-                            break
-                target_sub_cache[tgt] = resolved
-
-            tgt_sub = target_sub_cache[tgt]
-            if tgt_sub and src_sub != tgt_sub and tgt_sub in sub_groups:
-                pair = (src_sub, tgt_sub)
-                if pair not in edge_set:
-                    edge_set.add(pair)
-                    sub_groups[src_sub]["out_edges"] += 1
-                    sub_groups[tgt_sub]["in_edges"] += 1
-
-                    is_violation = False
-                    rationale = f"Authorized architectural boundary interface between {src_sub} and {tgt_sub}."
-                    if src_sub in ("ingress", "controller") and tgt_sub in ("storage", "db"):
-                        is_violation = True
-                        rationale = "Ingress/Controller layer directly accesses database persistence bypassing domain service."
-                    elif src_sub in ("storage", "db") and tgt_sub in ("ingress", "ui", "controller"):
-                        is_violation = True
-                        rationale = "Persistence layer has an illegal upstream reference to presentation/API controller."
-
-                    edges.append(
-                        ArchitectureGraphEdgeResponse(
-                            id=f"{src_sub}->{tgt_sub}",
-                            source=src_sub,
-                            target=tgt_sub,
-                            kind="dependency",
-                            label="direct",
-                            is_intentional=not is_violation,
-                            boundary_status="violates_boundary" if is_violation else "intentional",
-                            rationale=rationale,
-                            source_subsystem=src_sub,
-                            target_subsystem=tgt_sub,
-                        )
-                    )
-
-        nodes: list[ArchitectureGraphNodeResponse] = []
-        for sg in sub_groups.values():
-            ce = sg["out_edges"]
-            ca = sg["in_edges"]
-            tot = ce + ca
-            instability = round(ce / tot, 2) if tot > 0 else 0.0
-            is_increasing = tot > 8 or (ce >= 4 and ca >= 2)
-            nodes.append(
-                ArchitectureGraphNodeResponse(
-                    id=sg["id"],
-                    name=sg["name"],
-                    type=sg["type"],
-                    subsystem=sg["subsystem"],
-                    file_path=f"{sg['id']}/ ({sg['count']} modules)",
-                    dependency_count=ce,
-                    dependent_count=ca,
-                    issue_count=1 if is_increasing else 0,
-                    technology=sg["technology"],
-                    description=f"{sg['description']} (Encapsulates {sg['count']} constituent modules)",
-                    coupling_velocity=round(0.05 * tot, 2),
-                    is_increasingly_coupled=is_increasing,
-                    efferent_coupling=ce,
-                    afferent_coupling=ca,
-                    instability_index=instability,
-                    coupling_explanation=f"Architectural subsystem with {ca} incoming contracts and {ce} outgoing interfaces across {sg['count']} modules.",
-                )
-            )
-
-        return ArchitectureGraphResponse(
-            version=version,
-            nodes=nodes,
-            edges=edges,
-        )
-
     # Standard path for small graphs (< 40 nodes)
     edges: list[ArchitectureGraphEdgeResponse] = []
     out_degrees: dict[str, int] = {}
@@ -478,17 +363,6 @@ def _parse_graph(
         src_sub = source.replace("\\", "/").split("/")[0] if "/" in source else "core"
         tgt_sub = target.replace("\\", "/").split("/")[0] if "/" in target else "core"
 
-        is_violation = False
-        rationale = f"This dependency is intentional: authorized cross-subsystem interface communication from {src_sub} to {tgt_sub}."
-        if ("controller" in source.lower() or "ingress" in source.lower() or "api" in source.lower()) and \
-           ("db" in target.lower() or "database" in target.lower() or "sql" in target.lower() or "storage" in target.lower() or "log" in target.lower()):
-            is_violation = True
-            rationale = "This dependency violates an established boundary: Ingress/Controller layer directly accesses database persistence bypassing domain service."
-        elif ("db" in source.lower() or "persistence" in source.lower() or "storage" in source.lower()) and \
-             ("controller" in target.lower() or "api" in target.lower() or "ui" in target.lower() or "presentation" in target.lower()):
-            is_violation = True
-            rationale = "This dependency violates an established boundary: Persistence layer has an illegal upstream reference to presentation/API controller."
-
         edges.append(
             ArchitectureGraphEdgeResponse(
                 id=f"{source}->{target}",
@@ -496,9 +370,13 @@ def _parse_graph(
                 target=target,
                 kind=kind,
                 label=kind,
-                is_intentional=not is_violation,
-                boundary_status="violates_boundary" if is_violation else "intentional",
-                rationale=rationale,
+                is_intentional=edge.get("is_intentional") if isinstance(edge.get("is_intentional"), bool) else None,
+                boundary_status=edge.get("boundary_status") if isinstance(edge.get("boundary_status"), str) else None,
+                rationale=edge.get("rationale") if isinstance(edge.get("rationale"), str) else None,
+                boundary_source=(
+                    edge.get("boundary_source") if edge.get("boundary_source") in ("authoritative", "heuristic")
+                    else None
+                ),
                 source_subsystem=src_sub,
                 target_subsystem=tgt_sub,
             )
@@ -566,6 +444,8 @@ def _parse_graph(
 
 def _serialize_snapshot(
     snapshot: object,
+    *,
+    score_available: bool = True,
 ) -> ArchitectureSnapshotResponse:
     """
     Convert the persisted architecture snapshot into its API
@@ -573,31 +453,38 @@ def _serialize_snapshot(
     """
 
     graph = getattr(snapshot, "graph", None)
-    score = getattr(snapshot, "score", None)
+    score = getattr(snapshot, "score", None) if score_available else None
 
     if graph is None:
         raise ArchitectureServiceError(
             "Architecture snapshot graph is missing.",
         )
 
-    if score is None:
+    if score is None and score_available:
         raise ArchitectureServiceError(
             "Architecture snapshot score is missing.",
         )
 
+    parsed_graph = _parse_graph(graph)
+    total_edges = len(parsed_graph.edges)
+    if total_edges > 2500:
+        parsed_graph.edges = parsed_graph.edges[:2500]
+    parsed_graph.total_edge_count = total_edges
+    parsed_graph.visualization_truncated = total_edges > 2500
+    parsed_graph.evidence_complete = stored_graph_is_complete(graph)
     return ArchitectureSnapshotResponse(
         id=snapshot.id,
         repository_id=snapshot.repository_id,
         analysis_result_id=snapshot.analysis_result_id,
         snapshot_version=snapshot.snapshot_version,
-        graph=_parse_graph(graph),
+        graph=parsed_graph,
         score=ArchitectureScoreResponse(
             score=score.score,
             maintainability=score.maintainability,
             coupling=score.coupling,
             cohesion=score.cohesion,
             complexity=score.complexity,
-        ),
+        ) if score is not None and score_available else None,
         issues=[
             ArchitectureIssueResponse(
                 id=getattr(issue, "id", None),
@@ -622,6 +509,43 @@ def _serialize_snapshot(
             for recommendation in snapshot.recommendations
         ],
     )
+
+
+async def _serialize_with_score_inputs(db, snapshots):
+    """Avoid exposing scores calculated from defaulted metric inputs."""
+    result_ids = {snapshot.analysis_result_id for snapshot in snapshots}
+    metrics = {}
+    if result_ids:
+        rows = await db.execute(select(RepositoryMetrics).where(
+            RepositoryMetrics.analysis_result_id.in_(result_ids)
+        ))
+        metrics = {row.analysis_result_id: row for row in rows.scalars().all()}
+    responses = [
+        _serialize_snapshot(snapshot, score_available=(
+            score_inputs_available(metrics.get(snapshot.analysis_result_id), stored_graph_is_complete(snapshot.graph))
+            and getattr(snapshot, "score", None) is not None
+        ))
+        for snapshot in snapshots
+    ]
+    if not responses:
+        return responses
+    rows = await db.execute(select(ArchitectureRule).where(
+        ArchitectureRule.repository_id.in_({response.repository_id for response in responses}),
+        ArchitectureRule.is_active == True,
+    ))
+    rules_by_repo = {}
+    for rule in rows.scalars().all():
+        if getattr(rule, "repository_id", None) is not None:
+            rules_by_repo.setdefault(rule.repository_id, []).append(rule)
+    for response in responses:
+        rules = rules_by_repo.get(response.repository_id, [])
+        if rules:
+            response.graph.rule_configuration_version = rule_configuration_version(rules)
+            response.graph.evaluated_at = datetime.now(timezone.utc)
+            response.graph.evaluation_context = "current_policy_reevaluation"
+            edges = apply_boundary_rules([edge.model_dump() for edge in response.graph.edges], rules)
+            response.graph.edges = [ArchitectureGraphEdgeResponse(**edge) for edge in edges]
+    return responses
 
 
 @router.post(
@@ -660,7 +584,7 @@ async def generate_architecture(
 
         await db.commit()
 
-        return _serialize_snapshot(snapshot)
+        return (await _serialize_with_score_inputs(db, [snapshot]))[0]
 
     except ArchitectureRepositoryNotFoundError as exc:
         await db.rollback()
@@ -741,7 +665,7 @@ async def get_architecture(
 
         await db.commit()
 
-        return _serialize_snapshot(snapshot)
+        return (await _serialize_with_score_inputs(db, [snapshot]))[0]
 
     except ArchitectureRepositoryNotFoundError as exc:
         raise HTTPException(
@@ -894,7 +818,8 @@ async def get_architecture_component(
             "Enforces architectural boundaries and type safety",
         ]
 
-        score_val = snapshot.score.score if snapshot.score else 85.0
+        score = (await _serialize_with_score_inputs(db, [snapshot]))[0].score
+        score_val = score.score if score else None
 
         return ArchitectureComponentDetailResponse(
             id=component_id,
@@ -1062,10 +987,7 @@ async def list_architecture_snapshots(
             limit=limit,
         )
 
-        return [
-            _serialize_snapshot(snapshot)
-            for snapshot in snapshots
-        ]
+        return await _serialize_with_score_inputs(db, snapshots)
 
     except ArchitectureRepositoryNotFoundError as exc:
         raise HTTPException(
@@ -1107,7 +1029,7 @@ async def get_architecture_snapshot(
             snapshot_id=snapshot_id,
         )
 
-        return _serialize_snapshot(snapshot)
+        return (await _serialize_with_score_inputs(db, [snapshot]))[0]
 
     except ArchitectureRepositoryNotFoundError as exc:
         raise HTTPException(
@@ -2562,27 +2484,42 @@ async def evaluate_architecture_quality_gate(
 
     service = _create_architecture_service(db)
     graph_edges = []
-    health = 85.0
+    health = None
     issues = []
+    complete = False
+    snapshot_id = None
+    result_id = None
+    source_edge_count = None
+    snapshot = None
     try:
-        snapshot = await service.get_architecture(
-            organization_id=organization_id,
-            repository_id=repository_id,
+        snapshot, canonical_graph, source_edge_count, complete = await service.get_complete_gate_evidence(
+            organization_id=organization_id, repository_id=repository_id
         )
-        if snapshot:
-            if snapshot.score:
-                health = float(snapshot.score.score)
-            if snapshot.graph:
-                parsed = _parse_graph(snapshot.graph)
-                graph_edges = [
-                    {"source": e.source, "target": e.target}
-                    for e in parsed.edges
-                ]
-            if snapshot.issues:
-                issues = list(snapshot.issues)
+        if snapshot is not None and canonical_graph is not None and complete:
+            snapshot_id = snapshot.id
+            result_id = snapshot.analysis_result_id
+            graph_edges = [{"source": edge["source"], "target": edge["target"]}
+                           for edge in canonical_graph]
+            issues = list(snapshot.issues or [])
+            if snapshot.score is not None:
+                metrics_rows = await db.execute(select(RepositoryMetrics).where(
+                    RepositoryMetrics.analysis_result_id == snapshot.analysis_result_id
+                ))
+                metrics = metrics_rows.scalars().first()
+                if score_inputs_available(metrics, complete):
+                    health = float(snapshot.score.score)
     except Exception:
-        pass
+        health = None
+        graph_edges = []
+        issues = []
+        complete = False
+        snapshot_id = None
+        result_id = None
 
+    if not complete:
+        graph_edges = []
+        issues = []
+        health = None
     cycles_count = sum(
         1 for issue in issues
         if getattr(issue, "issue_type", "") == "circular_dependency"
@@ -2595,12 +2532,19 @@ async def evaluate_architecture_quality_gate(
         edges=graph_edges,
         cycles_count=cycles_count,
         health_score=health,
+        evidence_complete=complete,
     )
+    rule_version = rule_configuration_version(rules)
     return ArchitectureQualityGateResponse(
         passed=verdict.passed,
         status=verdict.status,
+        evidence_complete=complete, snapshot_id=snapshot_id, analysis_result_id=result_id,
+        source_edge_count=source_edge_count if snapshot is not None else None,
+        evaluated_edge_count=len(graph_edges) if complete else 0,
+        rule_configuration_version=rule_version, evaluated_at=datetime.now(timezone.utc),
         violations=[
             ArchitectureQualityGateViolationResponse(
+                boundary_source=v.boundary_source,
                 rule_id=v.rule_id,
                 rule_name=v.rule_name,
                 source_component=v.source_component,
@@ -2739,7 +2683,8 @@ async def get_architecture_commit_diff(
                 change_type="added_violation" if is_viol else "added_intentional",
                 is_intentional=not is_viol,
                 boundary_status="violates_boundary" if is_viol else "intentional",
-                rationale=f"Dependency modified between {base_info.short_sha} and {target_info.short_sha}: {f}",
+                boundary_source="heuristic",
+                rationale=f"Changed path {f} between {base_info.short_sha} and {target_info.short_sha}; dependency and boundary classification inferred from the filename.",
             )
         )
 
@@ -3548,6 +3493,7 @@ async def get_architecture_report(
     organization_id: Annotated[int, Path(gt=0)],
     repository_id: Annotated[int, Path(gt=0)],
     member: OrganizationMemberDependency,
+    analysis_id: int | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> ArchitectureReportResponse:
     """
@@ -3556,7 +3502,10 @@ async def get_architecture_report(
     """
     service = ArchitectureReportService(db)
     try:
-        return await service.generate_report(organization_id, repository_id)
+        return await service.generate_report(organization_id, repository_id, analysis_id)
+    except ReportNotReadyError as exc:
+        raise HTTPException(status_code=409 if exc.state == "pending" else 424,
+                            detail={"state": exc.state, "message": str(exc)})
     except ArchitectureReportNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
