@@ -25,6 +25,8 @@ Transaction ownership belongs to the caller.
 
 from __future__ import annotations
 
+from app.architecture.score_availability import score_inputs_available
+
 import json
 from collections.abc import Sequence
 
@@ -206,10 +208,11 @@ class ArchitectureService:
             )
         )
 
-        await self._persist_score(
-            snapshot_id=persistence_snapshot.id,
-            architecture=architecture,
-        )
+        if architecture.score is not None:
+            await self._persist_score(
+                snapshot_id=persistence_snapshot.id,
+                architecture=architecture,
+            )
 
         await self._persist_issues(
             snapshot_id=persistence_snapshot.id,
@@ -238,49 +241,38 @@ class ArchitectureService:
             repository_id=repository_id,
         )
 
-        snapshot = (
-            await self.architecture_repository
-            .get_latest_by_repository(
-                repository_id=repository_id,
-            )
-        )
-
+        completed = await self.analysis_repository.latest_completed(repository_id)
+        if completed is None:
+            raise ArchitectureSnapshotNotFoundError("Completed analysis not found.")
+        result = await self.analysis_repository.get_result_by_job(analysis_job_id=completed.id)
+        if result is None:
+            raise ArchitectureSnapshotNotFoundError("Completed analysis result unavailable.")
+        snapshot = await self.architecture_repository.get_by_analysis_result(analysis_result_id=result.id)
         if snapshot is None:
-            try:
-                res = self.analysis_repository.get_by_repository(
-                    repository_id=repository_id,
-                    limit=10,
-                )
-                jobs = await res if hasattr(res, "__await__") else res
-                if isinstance(jobs, list):
-                    completed_job = next(
-                        (j for j in jobs if getattr(j, "status", None) == AnalysisStatus.COMPLETED),
-                        None,
-                    )
-                    if completed_job is not None:
-                        try:
-                            snapshot = await self.generate_architecture(
-                                organization_id=organization_id,
-                                repository_id=repository_id,
-                                analysis_id=completed_job.id,
-                            )
-                        except ArchitectureAlreadyExistsError:
-                            snapshot = (
-                                await self.architecture_repository
-                                .get_latest_by_repository(
-                                    repository_id=repository_id,
-                                )
-                            )
-            except Exception:
-                pass
-
-
-        if snapshot is None:
-            raise ArchitectureSnapshotNotFoundError(
-                "Architecture snapshot not found.",
-            )
+            raise ArchitectureSnapshotNotFoundError("Current architecture snapshot unavailable.")
 
         return snapshot
+
+    async def get_complete_gate_evidence(self, *, organization_id: int, repository_id: int):
+        """Return the exact latest analysis snapshot and its complete canonical graph."""
+        await self._validate_repository(organization_id=organization_id, repository_id=repository_id)
+        job = await self.analysis_repository.latest_completed(repository_id)
+        if job is None:
+            return None, None, None, False
+        result = await self.analysis_repository.get_result_by_job(analysis_job_id=job.id)
+        if result is None or result.dependency_graph is None:
+            return None, None, None, False
+        snapshot = await self.architecture_repository.get_by_analysis_result(analysis_result_id=result.id)
+        if snapshot is None:
+            return None, None, None, False
+        payload = json.loads(snapshot.graph)
+        from app.architecture.score_availability import graph_is_complete
+        metadata = payload.get("completeness") if isinstance(payload, dict) else None
+        count = metadata.get("edge_count") if isinstance(metadata, dict) else None
+        source_count = count if isinstance(count, int) and count >= 0 else None
+        is_complete = graph_is_complete(payload)
+        edges = payload.get("edges") if isinstance(payload, dict) and isinstance(payload.get("edges"), list) else None
+        return snapshot, edges, source_count, is_complete
 
     async def get_snapshot(
         self,
@@ -515,23 +507,12 @@ class ArchitectureService:
         """
 
         graph = architecture.graph
-        node_ids = {node.id for node in graph.nodes}
         all_edges = graph.edges
-
-        # For massive repositories (>3,000 edges), prioritize internal edges
-        # and cap graph visualization edges to top 2,500 to keep the snapshot lightweight (<100KB).
-        if len(all_edges) > 3000:
-            internal_edges = [e for e in all_edges if e.source in node_ids and e.target in node_ids]
-            external_edges = [e for e in all_edges if e.target not in node_ids]
-            if len(internal_edges) >= 2500:
-                selected_edges = internal_edges[:2500]
-            else:
-                selected_edges = internal_edges + external_edges[: 2500 - len(internal_edges)]
-        else:
-            selected_edges = list(all_edges)
 
         payload = {
             "version": graph.version,
+            "completeness": {"complete": graph.complete, "node_count": graph.node_count,
+                             "edge_count": graph.edge_count},
             "nodes": [
                 {
                     "id": node.id,
@@ -544,8 +525,12 @@ class ArchitectureService:
                     "source": edge.source,
                     "target": edge.target,
                     "kind": edge.kind,
+                    "boundary_status": edge.boundary_status,
+                    "is_intentional": edge.is_intentional,
+                    "rationale": edge.rationale,
+                    "boundary_source": edge.boundary_source,
                 }
-                for edge in selected_edges
+                for edge in all_edges
             ],
         }
 

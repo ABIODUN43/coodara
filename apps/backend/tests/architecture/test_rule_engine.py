@@ -78,3 +78,12 @@ def test_rule_engine_quality_gate_pass_and_fail() -> None:
     assert gate_failed.status == "FAILED"
     assert gate_failed.critical_violations_count == 1
     assert gate_failed.circular_dependencies_count == 1
+
+
+def test_quality_gate_fails_when_health_is_unavailable():
+    result = ArchitectureRuleEngine().evaluate_quality_gate(
+        rules=[], edges=[], cycles_count=0, health_score=None,
+    )
+    assert result.passed is False
+    assert result.health_score is None
+    assert "unavailable" in result.summary

@@ -194,6 +194,12 @@ class DependencyAnalyzer:
 
             graph = {
                 "version": 1,
+                "completeness": {
+                    "complete": len(files) < 15000,
+                    "node_count": len(nodes),
+                    "edge_count": len(edges),
+                    "reason": "source_file_limit" if len(files) >= 15000 else None,
+                },
                 "nodes": [
                     {
                         "id": node,

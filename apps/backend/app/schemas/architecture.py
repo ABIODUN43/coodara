@@ -43,14 +43,21 @@ class ArchitectureGraphEdgeResponse(BaseModel):
     kind: str
     id: str | None = None
     label: str | None = None
-    is_intentional: bool = True
-    boundary_status: str = "intentional"  # "intentional", "violates_boundary", "untracked"
+    is_intentional: bool | None = None
+    boundary_status: str | None = None
+    boundary_source: Literal["authoritative", "heuristic"] | None = None
     rationale: str | None = None
     source_subsystem: str | None = None
     target_subsystem: str | None = None
 
 
 class ArchitectureGraphResponse(BaseModel):
+    rule_configuration_version: str | None = None
+    evaluated_at: datetime | None = None
+    evaluation_context: str | None = None
+    total_edge_count: int | None = None
+    visualization_truncated: bool = False
+    evidence_complete: bool = False
     """Normalized architecture dependency graph."""
 
     version: int
@@ -121,7 +128,7 @@ class ArchitectureSnapshotResponse(BaseModel):
     analysis_result_id: int
     snapshot_version: int
     graph: ArchitectureGraphResponse
-    score: ArchitectureScoreResponse
+    score: ArchitectureScoreResponse | None
     issues: list[ArchitectureIssueResponse]
     recommendations: list[ArchitectureRecommendationResponse]
 
@@ -694,6 +701,7 @@ class ArchitectureEdgeDiffItem(BaseModel):
     change_type: str  # "added_intentional", "added_violation", "removed", "modified"
     is_intentional: bool
     boundary_status: str  # "intentional", "violates_boundary"
+    boundary_source: str | None = None
     rationale: str
 
 
@@ -821,6 +829,7 @@ class ArchitectureRuleListResponse(BaseModel):
 class ArchitectureQualityGateViolationResponse(BaseModel):
     """Detailed boundary policy violation reported by Quality Gate."""
 
+    boundary_source: str = "authoritative"
     rule_id: int | None = None
     rule_name: str
     source_component: str
@@ -831,6 +840,14 @@ class ArchitectureQualityGateViolationResponse(BaseModel):
 
 
 class ArchitectureQualityGateResponse(BaseModel):
+    evidence_complete: bool = False
+    snapshot_id: int | None = None
+    analysis_result_id: int | None = None
+    source_edge_count: int | None = None
+    evaluated_edge_count: int = 0
+    rule_configuration_version: str | None = None
+    evaluated_at: datetime | None = None
+
     """Quality Gate verdict for CI/CD pipelines and architectural compliance."""
 
     passed: bool
@@ -839,6 +856,6 @@ class ArchitectureQualityGateResponse(BaseModel):
     critical_violations_count: int
     warning_violations_count: int
     circular_dependencies_count: int
-    health_score: float
+    health_score: float | None
     summary: str
-
+

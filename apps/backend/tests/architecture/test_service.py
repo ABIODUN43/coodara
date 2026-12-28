@@ -525,21 +525,30 @@ async def test_get_architecture_returns_latest_snapshot() -> None:
     )
 
     latest = SimpleNamespace(
+        id=400,
+        repository_id=1,
+        status=AnalysisStatus.COMPLETED,
+    )
+    result = SimpleNamespace(id=450, analysis_job_id=400)
+    latest_snapshot = SimpleNamespace(
         id=500,
         repository_id=1,
+        analysis_result_id=450,
         snapshot_version=4,
     )
 
-    service.architecture_repository.get_latest_by_repository.return_value = (
-        latest
-    )
+    service.analysis_repository.latest_completed = AsyncMock(return_value=latest)
+    service.analysis_repository.get_result_by_job = AsyncMock(return_value=result)
+    service.architecture_repository.get_by_analysis_result = AsyncMock(return_value=latest_snapshot)
 
     result = await service.get_architecture(
         organization_id=10,
         repository_id=1,
     )
 
-    assert result is latest
+    assert result is latest_snapshot
+    service.analysis_repository.get_result_by_job.assert_awaited_once_with(analysis_job_id=400)
+    service.architecture_repository.get_by_analysis_result.assert_awaited_once_with(analysis_result_id=450)
 
 
 @pytest.mark.asyncio
@@ -552,13 +561,15 @@ async def test_get_architecture_rejects_missing_snapshot() -> None:
         _repository()
     )
 
-    service.architecture_repository.get_latest_by_repository.return_value = (
-        None
-    )
+    latest = SimpleNamespace(id=400, repository_id=1, status=AnalysisStatus.COMPLETED)
+    result = SimpleNamespace(id=450, analysis_job_id=400)
+    service.analysis_repository.latest_completed = AsyncMock(return_value=latest)
+    service.analysis_repository.get_result_by_job = AsyncMock(return_value=result)
+    service.architecture_repository.get_by_analysis_result = AsyncMock(return_value=None)
 
     with pytest.raises(
         ArchitectureSnapshotNotFoundError,
-        match="Architecture snapshot not found",
+        match="Current architecture snapshot unavailable",
     ):
         await service.get_architecture(
             organization_id=10,

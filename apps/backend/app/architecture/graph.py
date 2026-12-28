@@ -23,6 +23,7 @@ from app.architecture.models import (
     ArchitectureGraph,
     ArchitectureNode,
 )
+from app.architecture.score_availability import graph_is_complete
 
 
 def parse_dependency_graph(
@@ -70,6 +71,25 @@ def parse_dependency_graph(
 
     nodes = _parse_nodes(raw_nodes)
     edges = _parse_edges(raw_edges)
+    # Preserve explicit upstream evidence. Conflicting duplicate records cannot
+    # establish a classification for the deduplicated relationship.
+    evidence = {}
+    for raw in raw_edges:
+        key = (raw["source"], raw["target"], raw.get("kind", "import"))
+        status = raw.get("boundary_status")
+        flag = raw.get("is_intentional")
+        rationale = raw.get("rationale")
+        source = raw.get("boundary_source")
+        metadata = (
+            status if isinstance(status, str) else None,
+            flag if isinstance(flag, bool) else None,
+            rationale if isinstance(rationale, str) else None,
+            source if source in ("authoritative", "heuristic") else None,
+        )
+        if key in evidence and evidence[key] != metadata:
+            evidence[key] = (None, None, None, None)
+        else:
+            evidence[key] = metadata
 
     version = _parse_version(
         payload.get("version", 1),
@@ -77,6 +97,7 @@ def parse_dependency_graph(
 
     return ArchitectureGraph(
         version=version,
+        complete=graph_is_complete(payload) and len(nodes) == len(raw_nodes) and len(edges) == len(raw_edges),
         nodes=tuple(
             ArchitectureNode(
                 id=identifier,
@@ -88,6 +109,10 @@ def parse_dependency_graph(
                 source=source,
                 target=target,
                 kind=kind,
+                boundary_status=evidence[(source, target, kind)][0],
+                is_intentional=evidence[(source, target, kind)][1],
+                rationale=evidence[(source, target, kind)][2],
+                boundary_source=evidence[(source, target, kind)][3],
             )
             for source, target, kind in sorted(edges)
         ),

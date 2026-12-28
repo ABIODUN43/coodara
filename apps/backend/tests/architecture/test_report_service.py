@@ -37,6 +37,7 @@ def mock_db() -> AsyncMock:
 def _sample_graph_json() -> str:
     return json.dumps({
         "version": 1,
+        "completeness": {"complete": True, "node_count": 3, "edge_count": 2},
         "nodes": [
             {
                 "id": "app.controllers.auth",
@@ -86,6 +87,7 @@ def _sample_graph_json() -> str:
                 "kind": "dependency",
                 "is_intentional": False,
                 "boundary_status": "violates_boundary",
+                "boundary_source": "authoritative",
                 "rationale": "Presentation layer directly accesses Persistence bypassing Domain Services.",
             },
         ],
@@ -208,6 +210,7 @@ async def test_report_service_generates_complete_report(mock_db: AsyncMock) -> N
         mock_job_res,
         mock_result_res,
         mock_snap_res,
+        MagicMock(scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))),
     ]
 
     report = await service.generate_report(organization_id=1, repository_id=10)

@@ -8,6 +8,9 @@ into a single, durable Architecture Intelligence Report.
 
 from __future__ import annotations
 
+from app.architecture.score_availability import score_inputs_available, stored_graph_is_complete
+from app.architecture.boundary_evidence import apply_boundary_rules, rule_configuration_version
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path as PyPath
@@ -55,6 +58,12 @@ class ArchitectureReportNotFoundError(Exception):
     pass
 
 
+class ReportNotReadyError(Exception):
+    def __init__(self, state: str):
+        self.state = state
+        super().__init__("Architecture report generation " + state)
+
+
 class ArchitectureReportService:
     """
     Coordinates aggregation of canonical architecture analysis data
@@ -68,6 +77,7 @@ class ArchitectureReportService:
         self,
         organization_id: int,
         repository_id: int,
+        analysis_id: int | None = None,
     ) -> ArchitectureReportResponse:
         """
         Builds the complete architecture intelligence report for a repository.
@@ -93,6 +103,8 @@ class ArchitectureReportService:
             .order_by(desc(AnalysisJob.completed_at), desc(AnalysisJob.id))
             .limit(1)
         )
+        if analysis_id is not None:
+            job_statement = job_statement.where(AnalysisJob.id == analysis_id)
         job = (await self.db.execute(job_statement)).scalar_one_or_none()
         if not job:
             raise ArchitectureReportNotFoundError(
@@ -111,10 +123,13 @@ class ArchitectureReportService:
         result = (await self.db.execute(res_statement)).scalar_one_or_none()
 
         # 4. Fetch ArchitectureSnapshot with score, issues, and recommendations
+        if result is None:
+            raise ArchitectureReportNotFoundError("Completed analysis results are unavailable.")
         snap_statement = (
             select(ArchitectureSnapshot)
             .where(
                 ArchitectureSnapshot.repository_id == repository_id,
+                ArchitectureSnapshot.analysis_result_id == result.id,
             )
             .order_by(desc(ArchitectureSnapshot.created_at), desc(ArchitectureSnapshot.id))
             .options(
@@ -126,6 +141,9 @@ class ArchitectureReportService:
         )
         snapshot = (await self.db.execute(snap_statement)).scalar_one_or_none()
         if not snapshot:
+            state = job.architecture_status or "pending"
+            if state in ("pending", "failed"):
+                raise ReportNotReadyError(state)
             raise ArchitectureReportNotFoundError(
                 f"Architecture snapshot not yet generated for repository {repo.name}."
             )
@@ -140,6 +158,13 @@ class ArchitectureReportService:
 
         raw_nodes = graph_data.get("nodes", [])
         raw_edges = graph_data.get("edges", [])
+        from app.models.architecture import ArchitectureRule
+        rules_result = await self.db.execute(select(ArchitectureRule).where(
+            ArchitectureRule.repository_id == repository_id,
+            ArchitectureRule.is_active == True,
+        ))
+        rules = list(rules_result.scalars().all())
+        raw_edges = apply_boundary_rules(raw_edges, rules)
 
         node_paths = [
             str(n.get("file_path") or n.get("id", ""))
@@ -180,15 +205,15 @@ class ArchitectureReportService:
         classes = result.metrics.classes if result and result.metrics else 0
         functions = result.metrics.functions if result and result.metrics else 0
 
-        score_obj = snapshot.score
-        health_score = score_obj.score if score_obj else 80.0
+        score_obj = snapshot.score if score_inputs_available(result.metrics if result else None, stored_graph_is_complete(snapshot.graph)) else None
+        health_score = score_obj.score if score_obj else None
         health_label = (
-            "Healthy" if health_score >= 80 else "Warning" if health_score >= 60 else "Critical"
+            None if health_score is None else "Healthy" if health_score >= 80 else "Warning" if health_score >= 60 else "Critical"
         )
-        maintainability = score_obj.maintainability if score_obj else 75.0
-        coupling = score_obj.coupling if score_obj else 70.0
-        cohesion = score_obj.cohesion if score_obj else 80.0
-        complexity = score_obj.complexity if score_obj else 70.0
+        maintainability = score_obj.maintainability if score_obj else None
+        coupling = score_obj.coupling if score_obj else None
+        cohesion = score_obj.cohesion if score_obj else None
+        complexity = score_obj.complexity if score_obj else None
 
         meta = ReportMeta(
             repository_id=repo.id,
@@ -199,6 +224,11 @@ class ArchitectureReportService:
             branch=getattr(repo, "default_branch", "main"),
             analyzed_at=job.completed_at or job.created_at,
             analysis_job_id=job.id,
+            analysis_result_id=result.id,
+            architecture_snapshot_id=snapshot.id,
+            rule_configuration_version=rule_configuration_version(rules),
+            evaluated_at=datetime.now(timezone.utc),
+            evaluation_context="current_policy_reevaluation",
             analyzer_version="2.0.0",
             total_loc=loc,
             total_files=files,
@@ -210,12 +240,12 @@ class ArchitectureReportService:
             detected_pattern=style_result.pattern_name,
             pattern_category=style_result.category,
             alignment_score=round(style_result.alignment_score, 1),
-            health_score=round(health_score, 1),
+            health_score=health_score,
             health_label=health_label,
-            maintainability=round(maintainability, 1),
-            modularity=round(cohesion, 1),
-            coupling=round(coupling, 1),
-            complexity=round(complexity, 1),
+            maintainability=maintainability,
+            modularity=cohesion,
+            coupling=coupling,
+            complexity=complexity,
             summary_text=style_result.description,
             key_architecture_rules=list(style_result.key_rules),
             anti_patterns_detected=list({i.category for i in snapshot.issues if getattr(i, "category", None)}),
@@ -271,8 +301,9 @@ class ArchitectureReportService:
                     source=str(e.get("source", "")),
                     target=str(e.get("target", "")),
                     kind=str(e.get("kind", "dependency")),
-                    is_intentional=bool(e.get("is_intentional", True)),
-                    boundary_status=str(e.get("boundary_status", "intentional")),
+                    is_intentional=e.get("is_intentional"),
+                    boundary_status=e.get("boundary_status"),
+                    boundary_source=e.get("boundary_source"),
                     rationale=e.get("rationale"),
                 )
             )
@@ -422,8 +453,7 @@ class ArchitectureReportService:
             tgt = self._sanitize_node_id(edge.get("target", ""))
             if not src or not tgt:
                 continue
-            is_intentional = edge.get("is_intentional", True)
-            if not is_intentional or edge.get("boundary_status") == "violates_boundary":
+            if edge.get("boundary_status") == "violates_boundary" and edge.get("boundary_source") == "authoritative":
                 lines.append(f"    {src} -.->|violates boundary| {tgt}")
             else:
                 lines.append(f"    {src} --> {tgt}")
@@ -467,11 +497,14 @@ class ArchitectureReportService:
         md.append("")
         md.append(f"- **Primary Architecture Pattern**: **{summary.detected_pattern}** ({summary.pattern_category})")
         md.append(f"- **Pattern Alignment Score**: **{summary.alignment_score}%**")
-        md.append(f"- **Architecture Health Score**: **{summary.health_score}/100** ({summary.health_label})")
-        md.append(f"- **Maintainability Index**: {summary.maintainability}/100")
-        md.append(f"- **Modularity & Layering**: {summary.modularity}/100")
-        md.append(f"- **Coupling Isolation**: {summary.coupling}/100")
-        md.append(f"- **Complexity Score**: {summary.complexity}/100")
+        def display_score(value: float | None) -> str:
+            return f"{value}/100" if value is not None else "Unavailable"
+
+        md.append(f"- **Architecture Health Score**: **{display_score(summary.health_score)}** ({summary.health_label or 'Unavailable'})")
+        md.append(f"- **Maintainability Index**: {display_score(summary.maintainability)}")
+        md.append(f"- **Modularity & Layering**: {display_score(summary.modularity)}")
+        md.append(f"- **Coupling Isolation**: {display_score(summary.coupling)}")
+        md.append(f"- **Complexity Score**: {display_score(summary.complexity)}")
         md.append("")
         md.append(f"> {summary.summary_text}")
         md.append("")

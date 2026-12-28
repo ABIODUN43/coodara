@@ -191,7 +191,7 @@ async def test_custom_rule_crud_and_quality_gate(mock_db: MagicMock) -> None:
     # Test quality gate evaluation
     with patch("app.api.v1.architecture._create_architecture_service") as mock_svc_cls:
         mock_svc = mock_svc_cls.return_value
-        mock_svc.get_architecture = AsyncMock(return_value=None)
+        mock_svc.get_complete_gate_evidence = AsyncMock(return_value=(None, None, None, False))
 
         qg = await evaluate_architecture_quality_gate(
             organization_id=1,
@@ -199,7 +199,8 @@ async def test_custom_rule_crud_and_quality_gate(mock_db: MagicMock) -> None:
             member=MagicMock(),
             db=mock_db,
         )
-        assert qg.passed is True
+        assert qg.passed is False
+        assert qg.status == "INDETERMINATE"
         assert qg.critical_violations_count == 0
 
     # Test delete rule

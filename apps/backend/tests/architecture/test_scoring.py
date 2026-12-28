@@ -20,6 +20,7 @@ def _graph(
 ) -> ArchitectureGraph:
     return ArchitectureGraph(
         version=1,
+        complete=True,
         nodes=tuple(
             ArchitectureNode(id=node)
             for node in nodes
@@ -92,11 +93,7 @@ def test_scorer_handles_empty_graph() -> None:
         metrics=RepositoryMetricsSnapshot(),
     )
 
-    assert result.coupling == 100.0
-    assert result.cohesion == 100.0
-    assert result.complexity == 100.0
-    assert result.maintainability == 100.0
-    assert result.score == 100.0
+    assert result is None
 
 
 def test_scorer_handles_missing_metrics() -> None:
@@ -112,5 +109,4 @@ def test_scorer_handles_missing_metrics() -> None:
         ),
     )
 
-    assert result.complexity == 100.0
-    assert result.maintainability == 100.0
+    assert result is None
