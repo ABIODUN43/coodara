@@ -19,6 +19,7 @@ import type {
   ArchitectureNode,
   ArchitectureEdge,
 } from "@/types/architecture";
+import { boundaryClassification } from "@/lib/architectureBoundary";
 
 function getNodeColor(type: ArchitectureNodeType): { bg: string; border: string; text: string; glow: string } {
   switch (type) {
@@ -253,7 +254,7 @@ export function resolveSubsystemInfo(rawId: string, nodeType?: ArchitectureNodeT
  * Aggregates fine-grained modules into high-level architectural subsystems
  * with rich, clearly visible arrow connections matching the reference mockup.
  */
-function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGraphData {
+export function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGraphData {
   if (!rawGraph || !rawGraph.nodes || rawGraph.nodes.length <= 14) {
     return rawGraph;
   }
@@ -265,7 +266,7 @@ function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGra
     description: string;
     files: string[];
     technology: string;
-    healthScore: number;
+    healthScores: (number | null)[];
   }
 
   const subMap = new Map<string, SubGroup>();
@@ -293,11 +294,12 @@ function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGra
         description: subDesc,
         files: [],
         technology: node.technology || "Core Architecture",
-        healthScore: node.health_score ?? 88,
+        healthScores: [],
       });
     }
     const group = subMap.get(subId)!;
     group.files.push(node.name || node.id);
+    group.healthScores.push(node.health_score ?? null);
   }
 
   const nodes: ArchitectureNode[] = Array.from(subMap.values()).map((g) => ({
@@ -311,7 +313,9 @@ function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGra
     dependency_count: 0,
     dependent_count: 0,
     issue_count: 0,
-    health_score: g.healthScore,
+    health_score: g.healthScores.every((score) => score !== null)
+      ? g.healthScores.reduce<number>((sum, score) => sum + score!, 0) / g.healthScores.length
+      : null,
     responsibilities: [
       `Coordinates ${g.name} domain boundaries across ${g.files.length} modules`,
       "Enforces architectural contracts and boundary isolation",
@@ -319,7 +323,7 @@ function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGra
     ],
   }));
 
-  const edgeSet = new Set<string>();
+  const edgeMap = new Map<string, ArchitectureEdge>();
   const aggregatedEdges: ArchitectureEdge[] = [];
 
   // Map raw edges to subsystems
@@ -328,15 +332,32 @@ function aggregateToSubsystems(rawGraph: ArchitectureGraphData): ArchitectureGra
     const tgtSub = fileToSub.get(edge.target) || fileToSub.get(normalizePath(edge.target));
     if (srcSub && tgtSub && srcSub !== tgtSub) {
       const edgeKey = `${srcSub}->${tgtSub}`;
-      if (!edgeSet.has(edgeKey)) {
-        edgeSet.add(edgeKey);
-        aggregatedEdges.push({
+      const existing = edgeMap.get(edgeKey);
+      if (!existing) {
+        const grouped: ArchitectureEdge = {
           id: edgeKey,
           source: srcSub,
           target: tgtSub,
           type: "dependency",
           label: "direct",
-        });
+          boundary_status: edge.boundary_status ?? null,
+          boundary_source: edge.boundary_source ?? null,
+          is_intentional: edge.is_intentional ?? null,
+          rationale: edge.rationale ?? null,
+        };
+        edgeMap.set(edgeKey, grouped);
+        aggregatedEdges.push(grouped);
+      } else if (boundaryClassification(edge) === "violation" && boundaryClassification(existing) !== "violation") {
+        existing.boundary_status = edge.boundary_status;
+        existing.boundary_source = edge.boundary_source;
+        existing.is_intentional = edge.is_intentional;
+        existing.rationale = edge.rationale;
+      } else if (boundaryClassification(existing) !== "violation" &&
+        (existing.boundary_status !== edge.boundary_status || existing.is_intentional !== edge.is_intentional || existing.boundary_source !== edge.boundary_source)) {
+        existing.boundary_status = null;
+        existing.boundary_source = null;
+        existing.is_intentional = null;
+        existing.rationale = null;
       }
     }
   }
@@ -417,8 +438,10 @@ export function ArchitectureGraph({
     source: string;
     target: string;
     isViolating: boolean;
-    isIntentional: boolean;
-    rationale: string;
+    boundaryStatus: string | null;
+    boundarySource: string | null;
+    isIntentional: boolean | null;
+    rationale: string | null;
   } | null>(null);
 
   // Effective graph based on view level (subsystem aggregation vs granular files)
@@ -474,17 +497,7 @@ export function ArchitectureGraph({
       )
       .map((edge) => {
         const isIndirect = edge.label === "indirect" || (edge as any).kind === "indirect";
-        const isViolating =
-          edge.boundary_status === "violates_boundary" ||
-          (!edge.is_intentional && edge.is_intentional !== undefined) ||
-          ((edge.source.includes("controller") || edge.source.includes("client")) &&
-            (edge.target.includes("storage") || edge.target.includes("db") || edge.target.includes("log")));
-        const isIntentional = !isViolating;
-        const rationale =
-          edge.rationale ||
-          (isViolating
-            ? `This dependency violates an established boundary: ${edge.source} directly queries ${edge.target} without domain service orchestration.`
-            : `This dependency is intentional: standard architectural contract delegation between ${edge.source} and ${edge.target}.`);
+        const isViolating = boundaryClassification(edge) === "violation";
 
         return {
           data: {
@@ -494,8 +507,10 @@ export function ArchitectureGraph({
             label: edge.label || "",
             isIndirect,
             isViolating,
-            isIntentional,
-            rationale,
+            boundaryStatus: edge.boundary_status ?? null,
+            boundarySource: edge.boundary_source ?? null,
+            isIntentional: edge.is_intentional ?? null,
+            rationale: edge.rationale ?? null,
           },
         };
       });
@@ -815,6 +830,8 @@ export function ArchitectureGraph({
         source: d.source,
         target: d.target,
         isViolating: d.isViolating,
+        boundaryStatus: d.boundaryStatus,
+        boundarySource: d.boundarySource,
         isIntentional: d.isIntentional,
         rationale: d.rationale,
       });
@@ -1225,17 +1242,20 @@ export function ArchitectureGraph({
                       <ShieldAlert className="h-3.5 w-3.5" />
                       <span>This dependency violates an established boundary</span>
                     </span>
-                  ) : (
+                  ) : selectedEdge.boundarySource === "heuristic" ? (
+                    <span className="text-xs text-[var(--cd-ink-soft)]">Inferred classification · {selectedEdge.boundaryStatus || "unknown"}</span>
+                  ) : selectedEdge.boundaryStatus === "intentional" ? (
                     <span className="flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                       <ShieldCheck className="h-3.5 w-3.5" />
                       <span>This dependency is intentional</span>
                     </span>
-                  )}
+                  ) : <span className="text-xs text-[var(--cd-ink-soft)]">{selectedEdge.boundaryStatus === "untracked" ? "Boundary untracked" : "Boundary status unavailable"}</span>}
                 </div>
 
                 <p className="text-[12px] text-[var(--cd-ink-soft)] leading-relaxed">
-                  {selectedEdge.rationale}
+                  {selectedEdge.rationale || "No boundary rationale provided."}
                 </p>
+                <p className="text-xs text-[var(--cd-ink-faint)]">Intentional flag · {selectedEdge.isIntentional === null ? "Unavailable" : selectedEdge.isIntentional ? "Yes" : "No"}</p>
               </div>
 
               <button

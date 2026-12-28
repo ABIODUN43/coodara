@@ -166,7 +166,7 @@ export async function getArchitecture(
 
   const rawNodes = data?.graph?.nodes || [];
   const rawEdges = data?.graph?.edges || [];
-  const scoreVal = data?.score?.score != null ? Math.round(data.score.score) : 85;
+  const scoreVal = typeof data?.score?.score === "number" ? data.score.score : null;
 
   const nodes: ArchitectureNode[] = rawNodes.map((n: any) => {
     const inferredType = inferNodeType(n.id, n.type);
@@ -184,7 +184,7 @@ export async function getArchitecture(
       dependent_count:
         n.dependent_count ?? rawEdges.filter((e: any) => e.target === n.id).length,
       issue_count: n.issue_count ?? 0,
-      health_score: scoreVal,
+      health_score: typeof n.health_score === "number" ? n.health_score : null,
       responsibilities: n.responsibilities || [
         `Coordinates ${inferredName} domain operations`,
         "Enforces architectural boundaries and type contracts",
@@ -198,6 +198,12 @@ export async function getArchitecture(
     target: e.target,
     type: "dependency",
     label: e.kind || e.label || "import",
+    boundary_status: e.boundary_status ?? null,
+    boundary_source: e.boundary_source ?? null,
+    is_intentional: e.is_intentional ?? null,
+    rationale: e.rationale ?? null,
+    source_subsystem: e.source_subsystem ?? null,
+    target_subsystem: e.target_subsystem ?? null,
   }));
 
   return {
@@ -206,6 +212,10 @@ export async function getArchitecture(
     analyzed_at: data?.created_at || new Date().toISOString(),
     summary: {
       health_score: scoreVal,
+      maintainability: typeof data?.score?.maintainability === "number" ? data.score.maintainability : null,
+      coupling: typeof data?.score?.coupling === "number" ? data.score.coupling : null,
+      cohesion: typeof data?.score?.cohesion === "number" ? data.score.cohesion : null,
+      complexity: typeof data?.score?.complexity === "number" ? data.score.complexity : null,
       components: nodes.length,
       dependencies: edges.length,
       issues: data?.issues?.length || 0,
@@ -560,10 +570,12 @@ export async function updateRecommendationStatus(
 
 export async function fetchArchitectureReport(
   orgId: string | number,
-  repoId: string | number
+  repoId: string | number,
+  analysisId?: number,
 ): Promise<ArchitectureReportResponse> {
   const res = await api.get<any>(
-    `/organizations/${orgId}/repositories/${repoId}/architecture/report`
+    `/organizations/${orgId}/repositories/${repoId}/architecture/report`,
+    { params: analysisId == null ? undefined : { analysis_id: analysisId } }
   );
   const data = res.data;
   return {
@@ -602,4 +614,4 @@ export async function downloadArchitectureReportMarkdown(
   link.click();
   document.body.removeChild(link);
   window.URL.revokeObjectURL(url);
-}
+}

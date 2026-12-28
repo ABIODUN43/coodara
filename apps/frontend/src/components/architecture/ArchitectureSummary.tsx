@@ -20,9 +20,11 @@ export function ArchitectureSummary({
 }: ArchitectureSummaryProps) {
   const [selectedMetric, setSelectedMetric] = useState<MetricEvidenceData | null>(null);
 
-  const healthScore = summary.health_score ?? 85;
+  const healthScore = summary.health_score ?? null;
   const healthStatus =
-    healthScore >= 75
+    healthScore === null
+      ? { label: "Unavailable", color: "text-[var(--cd-ink-soft)] border-[var(--cd-border)]" }
+      : healthScore >= 75
       ? { label: "Healthy", color: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800" }
       : healthScore >= 50
       ? { label: "Moderate", color: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800" }
@@ -34,25 +36,12 @@ export function ArchitectureSummary({
       ? { label: "Needs attention", color: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800" }
       : { label: "Optimal", color: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800" };
 
-  // Calculate live dynamic metrics from AST graph & issues
-  const totalNodes = graph?.nodes?.length ?? summary.components ?? 0;
-  const totalEdges = graph?.edges?.length ?? summary.dependencies ?? 0;
-
-  // Coupling percentage: density of edges vs components
-  const calculatedCoupling = totalNodes > 0
-    ? Math.min(95, Math.max(15, Math.round((totalEdges / Math.max(1, totalNodes)) * 24)))
-    : 45;
-
-  // Modularity score: 100 minus penalty for architectural smells
-  const calculatedModularity = Math.max(35, Math.min(98, 92 - (issuesCount * 6)));
-
-  // Complexity metric: average node fanout
-  const calculatedComplexity = totalNodes > 0
-    ? (totalEdges / Math.max(1, totalNodes)).toFixed(1)
-    : "8.2";
-
-  // Maintainability: standard index
-  const calculatedMaintainability = summary.health_score ?? Math.max(40, 95 - (issuesCount * 5));
+  const totalNodes = graph?.nodes?.length ?? summary.components;
+  const totalEdges = graph?.edges?.length ?? summary.dependencies;
+  const calculatedCoupling = summary.coupling ?? null;
+  const calculatedModularity = summary.cohesion ?? null;
+  const calculatedComplexity = summary.complexity ?? null;
+  const calculatedMaintainability = summary.maintainability ?? null;
 
   const openMetricEvidence = (type: MetricType, value: number | string, statusLabel?: string) => {
     setSelectedMetric({
@@ -60,10 +49,10 @@ export function ArchitectureSummary({
       value,
       statusLabel,
       repoName,
-      healthScore,
-      maintainabilityScore: calculatedMaintainability,
-      couplingScore: calculatedCoupling,
-      modularityScore: calculatedModularity,
+      healthScore: healthScore ?? undefined,
+      maintainabilityScore: calculatedMaintainability ?? undefined,
+      couplingScore: calculatedCoupling ?? undefined,
+      modularityScore: calculatedModularity ?? undefined,
       totalNodes,
       totalEdges,
       graphNodes: graph?.nodes,
@@ -77,6 +66,7 @@ export function ArchitectureSummary({
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Card 1: HEALTH SCORE */}
         <button
+          disabled={healthScore === null}
           onClick={() => openMetricEvidence("health", `${healthScore}/100`, healthStatus.label)}
           className="group flex flex-col justify-between rounded-xl border border-[var(--cd-border)] bg-[var(--cd-surface)] p-4 text-left shadow-sm transition-all hover:border-[var(--cd-accent)] hover:shadow-md cursor-pointer"
         >
@@ -98,16 +88,16 @@ export function ArchitectureSummary({
           <div className="mt-3">
             <div className="flex items-baseline gap-1">
               <span className="text-2xl font-bold tracking-tight text-[var(--cd-ink)]">
-                {healthScore}
+                {healthScore ?? "Unavailable"}
               </span>
-              <span className="text-xs font-medium text-[var(--cd-ink-faint)]">/ 100</span>
+              {healthScore !== null && <span className="text-xs font-medium text-[var(--cd-ink-faint)]">/ 100</span>}
             </div>
-            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--cd-sunken)]">
+            {healthScore !== null && <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--cd-sunken)]">
               <div
                 className="h-full rounded-full bg-emerald-500 transition-all duration-500"
                 style={{ width: `${Math.min(Math.max(healthScore, 0), 100)}%` }}
               />
-            </div>
+            </div>}
             <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--cd-accent)] opacity-0 group-hover:opacity-100 transition-opacity">
               <span>Inspect formula &amp; evidence</span>
               <ChevronRight className="h-3 w-3" />
@@ -222,52 +212,56 @@ export function ArchitectureSummary({
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            disabled={calculatedCoupling == null}
             onClick={() =>
               openMetricEvidence(
                 "coupling",
-                `${calculatedCoupling}%`,
-                calculatedCoupling > 60 ? "High Coupling Risk" : "Well Decoupled"
+                `${calculatedCoupling}/100`,
+                (calculatedCoupling ?? 0) < 40 ? "High Coupling Risk" : "Well Decoupled"
               )
             }
             className="cursor-pointer rounded-lg border border-[var(--cd-border)] bg-[var(--cd-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--cd-ink)] hover:border-[var(--cd-accent)] hover:text-[var(--cd-accent)] transition-colors"
           >
-            Coupling: <span className="font-bold font-mono">{calculatedCoupling}%</span>
+            Coupling: <span className="font-bold font-mono">{calculatedCoupling == null ? "Unavailable" : `${calculatedCoupling}/100`}</span>
           </button>
           <button
+            disabled={calculatedModularity == null}
             onClick={() =>
               openMetricEvidence(
                 "modularity",
-                `${calculatedModularity}/100`,
-                calculatedModularity >= 75 ? "High Modularity" : "Moderate Modularity"
+                `${calculatedModularity == null ? "Unavailable" : `${calculatedModularity}/100`}`,
+                (calculatedModularity ?? 0) >= 75 ? "High Modularity" : "Moderate Modularity"
               )
             }
             className="cursor-pointer rounded-lg border border-[var(--cd-border)] bg-[var(--cd-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--cd-ink)] hover:border-[var(--cd-accent)] hover:text-[var(--cd-accent)] transition-colors"
           >
-            Modularity: <span className="font-bold font-mono">{calculatedModularity}/100</span>
+            Cohesion: <span className="font-bold font-mono">{calculatedModularity == null ? "Unavailable" : `${calculatedModularity}/100`}</span>
           </button>
           <button
+            disabled={calculatedComplexity == null}
             onClick={() =>
               openMetricEvidence(
                 "complexity",
-                calculatedComplexity,
-                parseFloat(calculatedComplexity) > 10 ? "High Fan-out" : "Normal Fan-out"
+                calculatedComplexity ?? "Unavailable",
+                (calculatedComplexity ?? 0) >= 75 ? "Higher complexity score" : "Lower complexity score"
               )
             }
             className="cursor-pointer rounded-lg border border-[var(--cd-border)] bg-[var(--cd-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--cd-ink)] hover:border-[var(--cd-accent)] hover:text-[var(--cd-accent)] transition-colors"
           >
-            Complexity: <span className="font-bold font-mono">{calculatedComplexity}</span>
+            Complexity: <span className="font-bold font-mono">{calculatedComplexity == null ? "Unavailable" : `${calculatedComplexity}/100`}</span>
           </button>
           <button
+            disabled={calculatedMaintainability == null}
             onClick={() =>
               openMetricEvidence(
                 "maintainability",
                 `${calculatedMaintainability}/100`,
-                calculatedMaintainability >= 70 ? "Maintainable" : "Needs Refactoring"
+                calculatedMaintainability != null && calculatedMaintainability >= 70 ? "Maintainable" : "Needs Refactoring"
               )
             }
             className="cursor-pointer rounded-lg border border-[var(--cd-border)] bg-[var(--cd-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--cd-ink)] hover:border-[var(--cd-accent)] hover:text-[var(--cd-accent)] transition-colors"
           >
-            Maintainability: <span className="font-bold font-mono">{calculatedMaintainability}/100</span>
+            Maintainability: <span className="font-bold font-mono">{calculatedMaintainability == null ? "Unavailable" : `${calculatedMaintainability}/100`}</span>
           </button>
         </div>
       </div>

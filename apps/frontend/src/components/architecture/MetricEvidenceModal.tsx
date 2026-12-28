@@ -327,7 +327,7 @@ export function MetricEvidenceModal({
   }
 
   // Dynamic plain-language evaluator explanation adapted to THIS repository and score value
-  const numVal = typeof data.value === "number" ? data.value : parseFloat(String(data.value)) || 75;
+  const numVal = typeof data.value === "number" ? data.value : Number.parseFloat(String(data.value));
   let dynamicPlainSummary = "";
   if (data.type === "health") {
     dynamicPlainSummary =
