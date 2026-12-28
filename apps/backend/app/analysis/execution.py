@@ -307,10 +307,13 @@ class AnalysisExecutionService:
         """
 
         job.status = AnalysisStatus.COMPLETED
+        job.architecture_status = "pending"
         job.progress = 100
         job.completed_at = datetime.now(timezone.utc)
         job.error_message = None
 
+        from app.architecture.report_readiness import set_report_state
+        await set_report_state(self.db, job.id, "pending")
         await self.analysis_repository.update(job)
         try:
             await self.db.commit()

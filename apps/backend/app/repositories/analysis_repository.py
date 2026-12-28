@@ -96,6 +96,14 @@ class AnalysisRepository:
 
         return result.scalars().all()
 
+    async def latest_completed(self, repository_id: int) -> AnalysisJob | None:
+        from app.models.analysis import AnalysisStatus
+        statement = select(AnalysisJob).where(
+            AnalysisJob.repository_id == repository_id,
+            AnalysisJob.status == AnalysisStatus.COMPLETED,
+        ).order_by(AnalysisJob.created_at.desc(), AnalysisJob.id.desc()).limit(1)
+        return (await self.db.execute(statement)).scalar_one_or_none()
+
     async def count_by_repository(
         self,
         *,

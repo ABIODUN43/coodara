@@ -92,6 +92,7 @@ def make_analysis(
         id=analysis_id,
         repository_id=repository_id,
         status=status,
+        architecture_status="pending",
         progress=0,
         created_at=TEST_DATETIME,
         updated_at=TEST_DATETIME,

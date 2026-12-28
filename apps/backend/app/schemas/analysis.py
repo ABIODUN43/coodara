@@ -20,6 +20,7 @@ class AnalysisResponse(BaseModel):
     id: int
     repository_id: int
     status: AnalysisStatus
+    architecture_status: str = "pending"
     progress: int = Field(ge=0, le=100)
     started_at: datetime | None = None
     completed_at: datetime | None = None
